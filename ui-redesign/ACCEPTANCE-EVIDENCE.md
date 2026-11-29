@@ -19,7 +19,17 @@ Scope: `ui-redesign/DESIGN-SIGNOFF.md` §12, evaluated on `main` at `8388f6e` (m
 
 - Live Keycloak/company-catalogue authentication remains an IT deployment prerequisite and is not claimed by local or GitHub checks (see `docs/company-catalogue-api.md`).
 - `production-packet-comparison` previously raced the 150 ms `DimInput` debounce and exported two identical packets. The browser test now waits for the viewport geometry to change before exporting the later packet; five consecutive repeats and the full suite pass.
-- axe-core's `nested-interactive` rule is disabled with an in-code rationale: the labelled elevation/plan SVGs intentionally contain keyboard-operable `<g role="button">` hotspots. Those hotspots remain covered by `e2e/keyboard-access.spec.ts`.
+- `@axe-core/playwright` is a dev dependency. `e2e/axe-a11y.spec.ts` runs WCAG A/AA rules over all five perspectives, 16 cabinet tabs, four project detail tabs, four additional workspaces and seven dialogs in both themes; the state-heavy revision review and release comparison are scanned through `e2e/axe-helpers.ts` in their own specs. The deterministic Playwright assertions on focus, keyboard and computed contrast remain and complement the rule scan. axe-core's `nested-interactive` rule is disabled with an in-code rationale: the labelled elevation/plan SVGs intentionally contain keyboard-operable `<g role="button">` hotspots, which remain covered by `e2e/keyboard-access.spec.ts`.
+
+## Local re-verification (2026-11-28)
+
+After syncing `main` to `95adf28` (which adds #174–#178 after the baseline above), the full
+local check suite was rerun: `typecheck`, `lint` and `check:file-casing` passed. The unit suite
+reported 261 files / 4606 passed / 10 skipped with five 5-second timeouts under parallel load;
+all five tests passed when rerun in isolation with a 20-second timeout (139/139 across the four
+affected files). This is a local timing artifact, not a product regression. PR #179 later expanded
+the axe scan to all workspaces, tabs and dialogs; criterion 7 and the limit above reflect that
+update.
 
 ## Conclusion
 
