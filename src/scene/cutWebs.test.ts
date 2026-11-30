@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { cutWebs } from './cutWebs'
-import { manufacturingParts, type ManufacturingBoard } from './manufacturingPart'
+import {
+  manufacturingParts,
+  type ManufacturingBoard,
+  type ManufacturingRoundStock,
+} from './manufacturingPart'
 import { manufacturingProject } from './__fixtures__/manufacturingProject'
-import type { BoxCut, HoleArrayCut, MitreCut } from './types'
+import type {
+  BoxCut,
+  DowelBoreAxial,
+  DowelBoreTransverse,
+  DowelNotch,
+  HoleArrayCut,
+  MitreCut,
+} from './types'
 
 const boardOf = (): ManufacturingBoard => {
   const scene = manufacturingProject()
@@ -44,6 +55,45 @@ const hole = (overrides: Partial<HoleArrayCut> = {}): HoleArrayCut => ({
 })
 
 const messages = (board: ManufacturingBoard) => cutWebs(board).map((i) => i.message)
+
+// The fixture round stock is 500 mm long and 8 mm in diameter. Its square trim is cleared so the
+// finished extent is the full [0, 500] and the bore intervals below are easy to read.
+const roundOf = (): ManufacturingRoundStock => {
+  const scene = manufacturingProject()
+  const round = scene.parts.find((p) => p.kind === 'cylinder')!
+  round.cuts = []
+  return manufacturingParts([round], scene.materials, scene.components)[0] as ManufacturingRoundStock
+}
+const axial = (overrides: Partial<DowelBoreAxial> = {}): DowelBoreAxial => ({
+  kind: 'bore-axial',
+  id: 'axial',
+  label: 'Axial dowel',
+  end: '-Z',
+  diameter: 4,
+  depth: 100,
+  ...overrides,
+})
+const cross = (overrides: Partial<DowelBoreTransverse> = {}): DowelBoreTransverse => ({
+  kind: 'bore-transverse',
+  id: 'cross',
+  label: 'Cross dowel',
+  position: 400,
+  azimuth: 0,
+  diameter: 2,
+  depth: 2,
+  ...overrides,
+})
+const sideNotch = (overrides: Partial<DowelNotch> = {}): DowelNotch => ({
+  kind: 'notch',
+  id: 'notch',
+  label: 'Side notch',
+  position: 193,
+  width: 10,
+  depth: 2,
+  azimuth: 0,
+  ...overrides,
+})
+const roundMessages = (round: ManufacturingRoundStock) => cutWebs(round).map((i) => i.message)
 
 describe('cut webs', () => {
   it('reports two dados that leave a 2 mm web', () => {
@@ -96,10 +146,93 @@ describe('cut webs', () => {
     expect(cutWebs(board)).toEqual([])
   })
 
-  it('does nothing for round stock', () => {
-    const scene = manufacturingProject()
-    const round = scene.parts.find((p) => p.kind === 'cylinder')!
-    expect(cutWebs(manufacturingParts([round], scene.materials, scene.components)[0])).toEqual([])
+  it('is silent for round stock with fewer than two cuts', () => {
+    expect(cutWebs(roundOf())).toEqual([])
+  })
+
+  it('reports two opposite axial bores that leave a 2 mm web', () => {
+    const round = roundOf()
+    // +Z bore ends at z = 250, -Z bore ends at z = 248: 2 mm of solid dowel between them.
+    round.cuts = [axial({ id: 'plus', label: 'Plus bore', end: '+Z', depth: 250 }), axial({ depth: 248 })]
+    expect(roundMessages(round)).toEqual([
+      'Drilling "Plus bore" [plus]: leaves a web of 2.00 mm with drilling "Axial dowel" [axial], thinner than the 3.00 mm minimum; verify this is intended.',
+    ])
+  })
+
+  it('is silent for axial bores at or above the round-stock threshold', () => {
+    for (const gap of [3, 3.5, 40]) {
+      const round = roundOf()
+      round.cuts = [
+        axial({ id: 'plus', label: 'Plus bore', end: '+Z', depth: 250 }),
+        axial({ depth: 250 - gap }),
+      ]
+      expect(cutWebs(round)).toEqual([])
+    }
+  })
+
+  it('is silent for two axial bores that meet, which the drilling pass owns', () => {
+    const round = roundOf()
+    round.cuts = [
+      axial({ id: 'plus', label: 'Plus bore', end: '+Z', depth: 250 }),
+      axial({ depth: 250 }),
+    ]
+    expect(cutWebs(round)).toEqual([])
+  })
+
+  it('measures an axial bore against a transverse bore by their separating coordinates', () => {
+    const round = roundOf()
+    // The -Z bore ends at z = 397. The cross bore's z span starts at 399, and its flat inner end
+    // reaches r = 2, exactly the axial bore's radius, so only the 2 mm axial gap remains.
+    round.cuts = [axial({ depth: 397 }), cross({ position: 400 })]
+    expect(roundMessages(round)).toEqual([
+      'Drilling "Axial dowel" [axial]: leaves a web of 2.00 mm with drilling "Cross dowel" [cross], thinner than the 3.00 mm minimum; verify this is intended.',
+    ])
+  })
+
+  it('reports two transverse bores whose nearest walls are 1 mm apart', () => {
+    const round = roundOf()
+    // Both bores enter along +x and stop at r = 2. Their centrelines are 3 mm apart along z, so
+    // the walls are 3 - 1 - 1 = 1 mm apart.
+    round.cuts = [cross({ position: 100 }), cross({ id: 'cross-b', label: 'Cross dowel B', position: 103 })]
+    expect(roundMessages(round)).toEqual([
+      'Drilling "Cross dowel" [cross]: leaves a web of 1.00 mm with drilling "Cross dowel B" [cross-b], thinner than the 3.00 mm minimum; verify this is intended.',
+    ])
+  })
+
+  it('measures a bore against a notch', () => {
+    const round = roundOf()
+    // The +Z bore starts at z = 200; the notch's slab ends at z = 198, leaving 2 mm.
+    round.cuts = [axial({ end: '+Z', depth: 300 }), sideNotch()]
+    expect(roundMessages(round)).toEqual([
+      'Drilling "Axial dowel" [axial]: leaves a web of 2.00 mm with cut "Side notch" [notch], thinner than the 3.00 mm minimum; verify this is intended.',
+    ])
+  })
+
+  it('leaves notch-to-notch webs to the unassessed notch interactions', () => {
+    const round = roundOf()
+    round.cuts = [sideNotch(), sideNotch({ id: 'notch-b', label: 'Second notch', position: 194 })]
+    expect(cutWebs(round)).toEqual([])
+  })
+
+  it('ignores a bore that cannot describe a cylinder', () => {
+    const round = roundOf()
+    round.cuts = [
+      axial({ id: 'plus', label: 'Plus bore', end: '+Z', depth: 250 }),
+      axial({ depth: 248, diameter: 0 }),
+    ]
+    expect(cutWebs(round)).toEqual([])
+  })
+
+  it('carries the earlier round-stock cut as the finding operation', () => {
+    const round = roundOf()
+    round.cuts = [axial({ end: '+Z', depth: 300 }), sideNotch()]
+    expect(cutWebs(round)[0].operation).toEqual({
+      id: 'axial',
+      label: 'Axial dowel',
+      kind: 'bore-axial',
+      sourceComponentId: null,
+      sourceJointId: null,
+    })
   })
 
   it('does nothing for a bevelled edge, which stays unassessed', () => {

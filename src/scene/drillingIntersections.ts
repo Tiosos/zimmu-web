@@ -30,7 +30,20 @@ import {
   tolerance,
   type RowDrill,
 } from './drillGeometry'
-import type { DowelBoreAxial, DowelBoreTransverse, DowelNotch, HoleArrayCut, Vec3 } from './types'
+import {
+  axialBoreOf,
+  cylinderOfBore,
+  DEG2RAD,
+  finishedExtentOf,
+  isBoreCut,
+  linearRange,
+  transverseBoreOf,
+  transverseSegment,
+  type AxialBore,
+  type Bore,
+  type TransverseBore,
+} from './roundStockGeometry'
+import type { DowelBoreAxial, DowelBoreTransverse, DowelNotch, HoleArrayCut } from './types'
 
 export type DrillingCut = HoleArrayCut | DowelBoreAxial | DowelBoreTransverse
 export type DrillingIntersectionCode =
@@ -182,98 +195,6 @@ function rowPairIssues(
 // it cannot miss an intersection but may report a near miss at the capped ends, as the design
 // records.
 
-const DEG2RAD = Math.PI / 180
-
-interface AxialBore {
-  kind: 'bore-axial'
-  cut: DowelBoreAxial
-  radius: number
-  axialLo: number
-  axialHi: number
-  end: '+Z' | '-Z'
-  diameter: number // recorded, unclipped: the identity a same-end repeat is judged on
-  depth: number // recorded, unclipped
-}
-
-interface TransverseBore {
-  kind: 'bore-transverse'
-  cut: DowelBoreTransverse
-  radius: number
-  position: number // z along the stock
-  azimuth: number // radians
-  surface: number // stock radius the bore enters from
-  height: number // radial depth actually removed, clipped at the stock diameter
-}
-
-type Bore = AxialBore | TransverseBore
-
-// A square end cut shortens the stock; several on one end get the innermost offset. An extent that
-// is empty or reversed is a stock problem the per-cut checks cannot express, so the part is skipped.
-function finishedExtentOf(part: ManufacturingRoundStock): { lo: number; hi: number } | null {
-  let plus = 0
-  let minus = 0
-  for (const cut of part.cuts) {
-    if (cut.kind !== 'end' || cut.angle !== 0 || !(cut.offset > 0)) continue
-    if (cut.end === '+Z') plus = Math.max(plus, cut.offset)
-    // `DowelEndCut.end` is exactly '+Z' | '-Z'; anything else would be a malformed record.
-    else minus = Math.max(minus, cut.offset)
-  }
-  const hi = part.length - plus
-  return hi > minus ? { lo: minus, hi } : null
-}
-
-function axialBoreOf(cut: DowelBoreAxial, extent: { lo: number; hi: number }): AxialBore {
-  const height = Math.min(cut.depth, extent.hi - extent.lo)
-  return {
-    kind: 'bore-axial',
-    cut,
-    radius: cut.diameter / 2,
-    axialLo: cut.end === '+Z' ? extent.hi - height : extent.lo,
-    axialHi: cut.end === '+Z' ? extent.hi : extent.lo + height,
-    end: cut.end,
-    diameter: cut.diameter,
-    depth: cut.depth,
-  }
-}
-
-function transverseBoreOf(cut: DowelBoreTransverse, stockRadius: number): TransverseBore {
-  return {
-    kind: 'bore-transverse',
-    cut,
-    radius: cut.diameter / 2,
-    position: cut.position,
-    azimuth: cut.azimuth * DEG2RAD,
-    surface: stockRadius,
-    height: Math.min(cut.depth, 2 * stockRadius),
-  }
-}
-
-interface CylinderVolume {
-  base: Vec3
-  axis: Vec3 // unit vector along the finite segment
-  height: number
-  radius: number
-}
-
-// The nominal removed volume of a bore as a finite cylinder. Axial bores run along z from the
-// finished cap; transverse bores run radially inward from the stock surface.
-function cylinderOfBore(bore: Bore): CylinderVolume {
-  if (bore.kind === 'bore-axial')
-    return {
-      base: { x: 0, y: 0, z: bore.axialLo },
-      axis: { x: 0, y: 0, z: 1 },
-      height: bore.axialHi - bore.axialLo,
-      radius: bore.radius,
-    }
-  const cos = Math.cos(bore.azimuth)
-  const sin = Math.sin(bore.azimuth)
-  return {
-    base: { x: bore.surface * cos, y: bore.surface * sin, z: bore.position },
-    axis: { x: -cos, y: -sin, z: 0 },
-    height: bore.height,
-    radius: bore.radius,
-  }
-}
 
 // Same-end bores start from one cap: an identical pair is a repeat, a stepped pair is an ordinary
 // counterbore. Opposite-end bores that meet or overlap inside the stock leave no web, so they are
@@ -308,39 +229,10 @@ function axialTransverseOverlap(axial: AxialBore, transverse: TransverseBore): b
   return reachA + reachB > tolerance
 }
 
-// The radial segment each transverse bore removes, from the surface to its capped inner end.
-function transverseSegment(bore: TransverseBore): [Vec3, Vec3] {
-  const cos = Math.cos(bore.azimuth)
-  const sin = Math.sin(bore.azimuth)
-  return [
-    { x: bore.surface * cos, y: bore.surface * sin, z: bore.position },
-    {
-      x: (bore.surface - bore.height) * cos,
-      y: (bore.surface - bore.height) * sin,
-      z: bore.position,
-    },
-  ]
-}
-
 function transversePairOverlap(a: TransverseBore, b: TransverseBore): boolean {
   const [p1, q1] = transverseSegment(a)
   const [p2, q2] = transverseSegment(b)
   return segmentDistance(p1, q1, p2, q2) < a.radius + b.radius - tolerance
-}
-
-// The range of a linear function n·P over a finite cylinder: the segment's end values, widened by
-// the disc's reach perpendicular to n. Exact, and the spec's slab predicate.
-function linearRange(cylinder: CylinderVolume, n: Vec3): [number, number] {
-  const atBase = n.x * cylinder.base.x + n.y * cylinder.base.y + n.z * cylinder.base.z
-  const tip = {
-    x: cylinder.base.x + cylinder.axis.x * cylinder.height,
-    y: cylinder.base.y + cylinder.axis.y * cylinder.height,
-    z: cylinder.base.z + cylinder.axis.z * cylinder.height,
-  }
-  const atTip = n.x * tip.x + n.y * tip.y + n.z * tip.z
-  const along = Math.abs(n.x * cylinder.axis.x + n.y * cylinder.axis.y + n.z * cylinder.axis.z)
-  const spread = cylinder.radius * Math.sqrt(Math.max(1 - along * along, 0))
-  return [Math.min(atBase, atTip) - spread, Math.max(atBase, atTip) + spread]
 }
 
 // A notch is the conjunction of the radial half-space n·P >= R - depth and the width slab
@@ -359,9 +251,6 @@ function boreNotchOverlap(bore: Bore, notch: DowelNotch, stockRadius: number): b
     tolerance
   )
 }
-
-const isBoreCut = (cut: { kind: string }): boolean =>
-  cut.kind === 'bore-axial' || cut.kind === 'bore-transverse'
 
 type BorePairVerdict = 'block' | 'repeat' | 'meet' | 'allow'
 

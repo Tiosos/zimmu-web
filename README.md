@@ -48,9 +48,9 @@ Strategic plan (historical): [`joinery_3d_software_plan.md`](joinery_3d_software
 is reported once at its first cut; a box cut with non-finite geometry is reported as advisory instead
 of being silently skipped. Two cuts that leave less than `MIN_REMAINING_WEB_MM` (3 mm) of solid
 material between them are reported as advisory thin webs, for two boxes, a box and a drilling row,
-and two drilling rows alike. Cut interactions involving bevelled edges or round-stock notches,
-minimum remaining material on round stock, manual machining geometry and machine compatibility
-remain unassessed.
+two drilling rows alike, and pairs of round-stock bores or a bore beside a notch. Cut interactions
+involving bevelled edges or round-stock notches (including notch-to-notch webs), manual machining
+geometry and machine compatibility remain unassessed.
 - BOM, catalogue-update previews, sheet nesting and sheet part labels share transient manufacturing records: stable part/cabinet provenance, local and BOM dimensions, grain/edges, geometric cuts and separate manual instructions. Nesting uses board-local cut footprints, excludes invalid cut sizes with reasons, and retains part IDs. Sheet label details carry cabinet/part references and shared sizes. Prices remain separate; existing CSV schemas and saved-file format are preserved.
 - Three-tab BOM modal (`Ctrl+Shift+E`): **Boards**, **Hardware**, **Library**
 - Boards tab: grouped cutting list with per-material cost popover; CSV copy + download
