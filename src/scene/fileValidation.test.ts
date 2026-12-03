@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ZimmuFile } from './types'
 import {
   validateCurrentFile,
+  validateFileCarcaseParams,
   validateLegacyFileInput,
   ZimmuFileValidationError,
 } from './fileValidation'
 import { parseFile } from './useFile'
 import { CARCASE_PRESETS, DEFAULT_FRAME } from './carcasePresets'
+import { defaultSlopedTop } from './slopedTopRecipe'
 
 const CAMERA = { position: { x: 250, y: -200, z: 150 }, target: { x: 0, y: 0, z: 0 } }
 
@@ -386,6 +388,55 @@ describe('zimmu file validation boundary', () => {
   })
 })
 
+describe('carcase parameter contract', () => {
+  const fullParams = () => ({
+    ...CARCASE_PRESETS[0].params,
+    frame: DEFAULT_FRAME,
+    edgeMaterial: 'Edge 1mm',
+    slopedTop: defaultSlopedTop(),
+  })
+
+  it('accepts a complete parameter bag and preserves unknown future keys', () => {
+    const validated = validateFileCarcaseParams({ ...fullParams(), futureField: 7 }, 'params')
+    expect((validated as unknown as Record<string, unknown>).futureField).toBe(7)
+    expect(Object.keys(validated).sort()).toEqual(
+      [...Object.keys(fullParams()), 'futureField'].sort(),
+    )
+  })
+
+  it('does not invent absent optional fields', () => {
+    const validated = validateFileCarcaseParams(CARCASE_PRESETS[0].params, 'params')
+    expect(Object.keys(validated)).not.toContain('slopedTop')
+    expect(Object.keys(validated)).not.toContain('frame')
+    expect(Object.keys(validated)).not.toContain('edgeMaterial')
+  })
+
+  it.each([
+    ['width', undefined],
+    ['height', '720'],
+    ['depth', 0],
+    ['carcaseMaterial', ''],
+    ['backMaterial', 3],
+    ['frontMaterial', null],
+    ['frameMaterial', '   '],
+    ['hasTop', 'yes'],
+    ['backMode', 'wrong'],
+    ['baseMode', 'wrong'],
+    ['frontMount', 'wrong'],
+    ['jointMethod', 'wrong'],
+    ['toeKickHeight', -1],
+    ['frontReveal', '3'],
+    ['section', {}],
+    ['edgeMaterial', 12],
+    ['slopedTop', {}],
+    ['frame', { stileWidth: 'wide' }],
+  ])('rejects an invalid %s with its own path', (key, value) => {
+    expect(() =>
+      validateFileCarcaseParams({ ...fullParams(), [key]: value }, 'params'),
+    ).toThrowError(`params.${key}`)
+  })
+})
+
 describe('anchor validation', () => {
   const carcase = (id: string, anchor?: unknown) => ({
     kind: 'carcase',
@@ -396,6 +447,7 @@ describe('anchor validation', () => {
     rotation: { x: 0, y: 0, z: 0 },
     rotationOrder: 'XYZ',
     visible: true,
+    params: CARCASE_PRESETS[0].params,
     ...(anchor === undefined ? {} : { anchor }),
   })
 

@@ -24,7 +24,12 @@ import {
 import { legacyToSection } from './migrateSections'
 import { seedInteriors } from './sectionInterior'
 import type { Section } from './sectionTree'
-import { validateCurrentFile, validateLegacyFileInput } from './fileValidation'
+import {
+  validateCurrentFile,
+  validateFileCarcaseParams,
+  validateLegacyFileInput,
+  ZimmuFileValidationError,
+} from './fileValidation'
 import { defaultProject, reconcileProject, type ProjectStructure } from './projectStructure'
 import {
   parseReleases,
@@ -261,7 +266,7 @@ export function parseFile(text: string): ZimmuFile {
                     } as unknown as Joint),
       ),
     // v10→v11: component tree. Legacy files have no components and no parentage.
-    components: (raw.scene.components ?? []).map((c) => {
+    components: (raw.scene.components ?? []).map((c, index) => {
       const base = {
         ...c,
         parentId: c.parentId ?? null,
@@ -391,6 +396,25 @@ export function parseFile(text: string): ZimmuFile {
         delete params.thickness
         delete params.backThickness
         delete params.adjustableShelves
+        try {
+          validateFileCarcaseParams(params, `file.scene.components[${index}].params`)
+        } catch (error) {
+          // A file claiming the current format must not carry a shape this app cannot read. Legacy
+          // and future files keep the group demotion below: keep the label, placement and boards,
+          // but invent no defaults for a parameter bag that failed the contract.
+          if (raw.version === FILE_FORMAT_VERSION) throw error
+          console.warn(`zimmu: carcase "${base.id}" has invalid params — loaded as a group`)
+          return {
+            kind: 'group' as const,
+            id: base.id,
+            label: base.label,
+            parentId: base.parentId,
+            position: base.position,
+            rotation: base.rotation,
+            rotationOrder: base.rotationOrder,
+            visible: base.visible,
+          }
+        }
         return { ...base, params }
       }
       // v17→v18: drawer components. `DrawerComponent` declares `params` and `sectionId` present,
@@ -725,7 +749,8 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
       setFileError(null)
       onFileLoadedRef.current(envelope)
     } catch (err) {
-      if ((err as { name?: string }).name !== 'AbortError')
+      if (err instanceof ZimmuFileValidationError) showError(`Could not read file — ${err.message}`)
+      else if ((err as { name?: string }).name !== 'AbortError')
         showError('Could not read file — invalid format')
     }
   }, [guardUnsaved, showError])

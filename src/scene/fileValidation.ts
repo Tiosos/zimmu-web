@@ -13,10 +13,11 @@ import { runWorktopLinkError } from './runWorktopRecipe'
 import { pullSpecError } from './pullPattern'
 import { finishingLinkError } from './finishingRecipe'
 import { validateInstalledCatalogues } from './cataloguePackage'
-import type { MaterialDef, Part, Scene, Vec3, ZimmuFile } from './types'
+import type { CarcaseParams, MaterialDef, Part, Scene, Section, Vec3, ZimmuFile } from './types'
 import { EDGE_KEYS } from './edgeBanding'
 import { frontForSection, roomComponentIds, type ProjectStructure } from './projectStructure'
 import { RULE_KEYS } from './constructionRules'
+import { validateSection } from './sectionTree'
 
 export class ZimmuFileValidationError extends Error {
   constructor(path: string, message: string) {
@@ -822,6 +823,154 @@ export function validateCabinetRules(value: unknown): void {
   }
 }
 
+type ParamRule = (value: unknown, path: string) => unknown
+
+function nonEmptyStringAt(value: unknown, path: string): string {
+  const text = stringAt(value, path)
+  if (!text.trim()) throw new ZimmuFileValidationError(path, 'must be non-empty')
+  return text
+}
+
+function booleanAt(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') throw new ZimmuFileValidationError(path, 'must be a boolean')
+  return value
+}
+
+function enumAt(values: readonly string[]): ParamRule {
+  return (value, path) => {
+    const text = stringAt(value, path)
+    if (!values.includes(text)) throw new ZimmuFileValidationError(path, 'has an unsupported value')
+    return text
+  }
+}
+
+function nonnegativeAt(value: unknown, path: string): number {
+  return positiveAt(value, path, true)
+}
+
+function validateFrameShape(value: unknown, path: string): void {
+  const frame = recordAt(value, path)
+  for (const key of ['stileWidth', 'railWidth', 'midStileWidth', 'midRailWidth'])
+    positiveAt(frame[key], `${path}.${key}`)
+  if (frame.pairStile !== undefined) booleanAt(frame.pairStile, `${path}.pairStile`)
+  if (frame.layout !== undefined) recordAt(frame.layout, `${path}.layout`)
+}
+
+function validateSectionShape(value: unknown, path: string): Section {
+  const section = recordAt(value, path)
+  stringAt(section.id, `${path}.id`)
+  const size = recordAt(section.size, `${path}.size`)
+  const sizeKind = stringAt(size.kind, `${path}.size.kind`)
+  if (sizeKind === 'fixed') positiveAt(size.mm, `${path}.size.mm`)
+  else if (sizeKind === 'percent') {
+    const pct = positiveAt(size.pct, `${path}.size.pct`)
+    if (pct > 100) throw new ZimmuFileValidationError(`${path}.size.pct`, 'must be at most 100')
+  } else if (sizeKind !== 'equal')
+    throw new ZimmuFileValidationError(`${path}.size.kind`, 'has an unsupported value')
+
+  const content = recordAt(section.content, `${path}.content`)
+  const contentKind = stringAt(content.kind, `${path}.content.kind`)
+  if (contentKind === 'split') {
+    enumAt(['vertical', 'horizontal'])(content.axis, `${path}.content.axis`)
+    enumAt(['none', 'panel', 'rail'])(content.division, `${path}.content.division`)
+    const children = arrayAt(content.children, `${path}.content.children`)
+    if (children.length < 2)
+      throw new ZimmuFileValidationError(
+        `${path}.content.children`,
+        'must have at least two sections',
+      )
+    children.forEach((child, index) =>
+      validateSectionShape(child, `${path}.content.children[${index}]`),
+    )
+  } else if (contentKind !== 'leaf')
+    throw new ZimmuFileValidationError(`${path}.content.kind`, 'has an unsupported value')
+
+  if (section.interior !== undefined) {
+    const interior = recordAt(section.interior, `${path}.interior`)
+    nonnegativeAt(interior.fixedShelves, `${path}.interior.fixedShelves`)
+    const adjustable = recordAt(interior.adjustable, `${path}.interior.adjustable`)
+    nonnegativeAt(adjustable.shelves, `${path}.interior.adjustable.shelves`)
+    nonnegativeAt(adjustable.count, `${path}.interior.adjustable.count`)
+    const rows = finiteNumberAt(adjustable.rows, `${path}.interior.adjustable.rows`)
+    if (rows !== 1 && rows !== 2)
+      throw new ZimmuFileValidationError(`${path}.interior.adjustable.rows`, 'must be 1 or 2')
+    if (adjustable.pitch !== 32)
+      throw new ZimmuFileValidationError(`${path}.interior.adjustable.pitch`, 'must be 32')
+    finiteNumberAt(adjustable.setback, `${path}.interior.adjustable.setback`)
+    finiteNumberAt(adjustable.backSetback, `${path}.interior.adjustable.backSetback`)
+  }
+
+  if (section.front !== undefined) {
+    const front = recordAt(section.front, `${path}.front`)
+    const kind = stringAt(front.kind, `${path}.front.kind`)
+    if (!['door', 'drawer-front', 'false-front', 'panel'].includes(kind))
+      throw new ZimmuFileValidationError(`${path}.front.kind`, 'has an unsupported value')
+    if (kind === 'door') {
+      const leaves = finiteNumberAt(front.leaves, `${path}.front.leaves`)
+      if (leaves !== 1 && leaves !== 2)
+        throw new ZimmuFileValidationError(`${path}.front.leaves`, 'must be 1 or 2')
+      enumAt(['left', 'right'])(front.hinge, `${path}.front.hinge`)
+    }
+  }
+
+  const typed = value as Section
+  const errors = validateSection(typed)
+  if (errors.length) throw new ZimmuFileValidationError(path, errors.join('; '))
+  return typed
+}
+
+// A `Record<keyof CarcaseParams, ...>` is the point: adding a required parameter field without a
+// rule is a compile error, rather than a parser that quietly produces `undefined` at runtime.
+const CARCASE_PARAM_RULES: Record<keyof CarcaseParams, ParamRule> = {
+  slopedTop: (value, path) => {
+    if (value === undefined) return undefined
+    const error = slopedTopError(value)
+    if (error) throw new ZimmuFileValidationError(path, error)
+    return value
+  },
+  width: (value, path) => positiveAt(value, path),
+  height: (value, path) => positiveAt(value, path),
+  depth: (value, path) => positiveAt(value, path),
+  carcaseMaterial: nonEmptyStringAt,
+  backMaterial: nonEmptyStringAt,
+  frontMaterial: nonEmptyStringAt,
+  frame: (value, path) => {
+    if (value === undefined) return undefined
+    validateFrameShape(value, path)
+    return value
+  },
+  frameMaterial: nonEmptyStringAt,
+  // Empty is the documented "no banding" value, so only the type is checked here.
+  edgeMaterial: (value, path) => (value === undefined ? undefined : stringAt(value, path)),
+  hasTop: booleanAt,
+  backMode: enumAt(['captured', 'applied', 'none']),
+  baseMode: enumAt(['toe-kick', 'ladder', 'legs', 'none']),
+  toeKickHeight: nonnegativeAt,
+  toeKickSetback: nonnegativeAt,
+  frontMount: enumAt(['overlay', 'half-overlay', 'inset']),
+  frontReveal: nonnegativeAt,
+  section: validateSectionShape,
+  jointMethod: enumAt(['dado-rabbet', 'finger', 'dowel', 'butt-screw', 'confirmat']),
+}
+
+/**
+ * File-boundary shape check for a carcase's parameter bag. Unlike the semantic
+ * `carcaseValidation.validateCarcaseParams`, this needs no material resolver and runs on raw JSON.
+ * Unknown keys are copied through so a newer file's fields survive a best-effort parse.
+ */
+export function validateFileCarcaseParams(value: unknown, path: string): CarcaseParams {
+  const raw = recordAt(value, path)
+  const result: Record<string, unknown> = { ...raw }
+  for (const [key, rule] of Object.entries(CARCASE_PARAM_RULES)) {
+    const validated = rule(raw[key], `${path}.${key}`)
+    // Absent optional fields stay absent; a copied `undefined` would change toEqual comparisons
+    // and would be serialised away anyway.
+    if (validated === undefined && !Object.hasOwn(raw, key)) continue
+    result[key] = validated
+  }
+  return result as unknown as CarcaseParams
+}
+
 /** Final assertion for the current model after all migrations/defaults/repairs have run. */
 export function validateCurrentFile(file: ZimmuFile): ZimmuFile {
   integerAt(file.version, 'file.version')
@@ -908,9 +1057,8 @@ export function validateCurrentFile(file: ZimmuFile): ZimmuFile {
       )
     }
     if (component.kind === 'carcase') {
-      const edgeMaterial = (component.params as { edgeMaterial?: unknown } | undefined)
-        ?.edgeMaterial
-      if (edgeMaterial !== undefined) stringAt(edgeMaterial, `${path}.params.edgeMaterial`)
+      const params = validateFileCarcaseParams(component.params, `${path}.params`)
+      component.params = params
     }
     // An anchor's target is the same kind of reference parentId is, over a different graph.
     // resolvePlacement detaches a dangling one at runtime, but a file that names a component it does
