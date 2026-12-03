@@ -52,6 +52,8 @@ import type {
 } from './scene/types'
 import { lazyNamed } from './lib/lazyNamed'
 import { hasOpenDialog } from './lib/a11y'
+import { ErrorBoundary } from './ui/ErrorBoundary'
+import { PanelFallback, ShellFallback } from './ui/ErrorFallbacks'
 
 const SlopedTopWorkspace = lazyNamed(() => import('./ui/SlopedTopWorkspace'), 'SlopedTopWorkspace')
 const StockWorkspace = lazyNamed(() => import('./ui/StockWorkspace'), 'StockWorkspace')
@@ -448,6 +450,7 @@ function App() {
     releases,
     releaseIntegrity,
     recordRelease,
+    recoverySnapshot,
   } = useFile({
     scene,
     getCameraState: () => cameraStateRef.current,
@@ -599,6 +602,31 @@ function App() {
       downloadBlob(text, `${projectName}.step`, 'application/step')
     })()
   }, [visibleParts, projectName, exportStep])
+
+  // The shell fallback lives inside this hook's lifetime, so it can offer the current scene even
+  // though the file menu (outside the boundary) is what normally writes files.
+  const downloadRecovery = () => {
+    const { text, filename } = recoverySnapshot()
+    downloadBlob(text, filename, 'application/json')
+  }
+
+  const dismissWorkspaceGroup = () => {
+    setSlopedTopOpen(false)
+    setStockOptimisationOpen(false)
+    setGrainMatchingOpen(false)
+    setOpeningMotionOpen(false)
+    setOpeningTransient(null)
+    setImportCatalogue(false)
+    setComparisonRelease(null)
+  }
+
+  const dismissModalGroup = () => {
+    setCuttingListOpen(false)
+    setDrawingsOpen(false)
+    setReadinessOpen(false)
+    setPacketVerificationOpen(false)
+    setPacketComparisonOpen(false)
+  }
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -873,17 +901,37 @@ function App() {
         overflow: 'hidden',
       }}
     >
-      <Suspense
-        fallback={
-          <div
-            role="status"
-            className="fixed bottom-3 right-3 z-50 rounded bg-background/90 px-3 py-1 text-sm shadow"
-          >
-            Loading…
-          </div>
-        }
+      <ErrorBoundary
+        fallback={(error, reset) => (
+          <PanelFallback
+            error={error}
+            onDismiss={() => {
+              dismissWorkspaceGroup()
+              reset()
+            }}
+          />
+        )}
+        resetKeys={[
+          slopedTopOpen,
+          stockOptimisationOpen,
+          grainMatchingOpen,
+          openingMotionOpen,
+          importCatalogue,
+          comparisonRelease?.id ?? null,
+          comparisonRelease?.sourceSha256 ?? null,
+        ]}
       >
-        {slopedTopOpen && (
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              className="fixed bottom-3 right-3 z-50 rounded bg-background/90 px-3 py-1 text-sm shadow"
+            >
+              Loading…
+            </div>
+          }
+        >
+          {slopedTopOpen && (
           <SlopedTopWorkspace
             scene={scene}
             project={project}
@@ -948,7 +996,8 @@ function App() {
             onClose={() => setImportCatalogue(false)}
           />
         )}
-      </Suspense>
+        </Suspense>
+      </ErrorBoundary>
       <FileMenu
         fileName={fileName}
         projectName={projectName}
@@ -1034,6 +1083,11 @@ function App() {
         mainView={mainView}
         onMainViewChange={setMainView}
       />
+      {/* The file menu stays outside this boundary: Open and Save must survive a shell crash. */}
+      <ErrorBoundary
+        fallback={(error) => <ShellFallback error={error} onDownload={downloadRecovery} />}
+        resetKeys={[fileReady, activeItemId]}
+      >
       <PerspectiveSwitcher
         active={perspective}
         onChange={setPerspective}
@@ -1363,6 +1417,25 @@ function App() {
         )}
       </div>
       </div>
+      </ErrorBoundary>
+      <ErrorBoundary
+        fallback={(error, reset) => (
+          <PanelFallback
+            error={error}
+            onDismiss={() => {
+              dismissModalGroup()
+              reset()
+            }}
+          />
+        )}
+        resetKeys={[
+          cuttingListOpen,
+          drawingsOpen,
+          readinessOpen,
+          packetVerificationOpen,
+          packetComparisonOpen,
+        ]}
+      >
       <Suspense
         fallback={
           <div
@@ -1467,6 +1540,7 @@ function App() {
           />
         )}
       </Suspense>
+      </ErrorBoundary>
       {isWorkbench && (
         <WorkbenchStatusBar
           occtReady={occtReady}

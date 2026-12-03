@@ -2,6 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { ErrorBoundary } from './ui/ErrorBoundary.tsx'
+import { RootFallback } from './ui/ErrorFallbacks.tsx'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) {
@@ -10,6 +12,8 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary fallback={(error) => <RootFallback error={error} />}>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

@@ -69,6 +69,8 @@ export interface UseFileResult {
   releases: ReleaseEntry[]
   releaseIntegrity: ReleaseIntegrity[] | null // null while the hashes are being checked
   recordRelease: (input: RecordReleaseInput) => Promise<RecordReleaseResult>
+  /** Read-only view of the current file; never touches the saved snapshot or the dirty flag. */
+  recoverySnapshot: () => { text: string; filename: string }
 }
 
 function serialize(envelope: ZimmuFile): string {
@@ -612,6 +614,16 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     }
   }
 
+  // A shell failure still has the live hooks above, but the file menu sits outside that boundary.
+  // Hand the text back to App to deliver: src/scene/ must not depend on a DOM download helper.
+  const recoverySnapshot = (): { text: string; filename: string } => {
+    const safeName = projectNameRef.current.replace(/[\\/:*?"<>|]/g, '-') || 'Untitled'
+    return {
+      text: serialize(buildEnvelope()),
+      filename: `${safeName}-recovery.zimmu`,
+    }
+  }
+
   const saveAsFile = useCallback(async () => {
     try {
       const migrating = pendingMigrationRef.current && handleRef.current !== null
@@ -852,5 +864,6 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     releases,
     releaseIntegrity,
     recordRelease,
+    recoverySnapshot,
   }
 }
