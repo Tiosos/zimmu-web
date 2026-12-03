@@ -119,7 +119,6 @@ export function manufacturingChecks(records: ManufacturingPart[]) {
     unassessed: [
       'Cut interactions involving bevelled edges or round-stock notches',
       'Drilling that breaks into a different part',
-      'Minimum remaining material on round stock',
       'Manual machining geometry',
       'Machine operation compatibility',
       'Hardware suitability',

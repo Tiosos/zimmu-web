@@ -1,15 +1,20 @@
-// Findings for two cuts on one board that leave too little solid material between them, in
+// Findings for two cuts on one part that leave too little solid material between them, in
 // part-local millimetres, ordered by cut. A web thinner than MIN_REMAINING_WEB_MM tears out under a
 // router or drill and collapses in edge-banding or transport, but ordinary joinery puts features
 // close together on purpose — a hinge cup beside a door groove, a runner pilot hole beside a bottom
 // rebate — so the verdict is advisory and never blocks an export. A pair that touches or shares
 // material belongs to cutIntersections or drillingIntersections, which name the meeting itself;
 // this module reports only what is left between two volumes that do not meet.
+//
+// Boards pair box cuts and drilling rows; round stock pairs bores and notches. Square end cuts on
+// round stock move the finished datum rather than acting as obstacles, and notch-to-notch thin webs
+// stay outside this pass — notch interactions remain named as unassessed in manufacturingChecks.
 import { MIN_REMAINING_WEB_MM } from '../geom/cutLimits'
 import type {
   ManufacturingBoard,
   ManufacturingOperationReference,
   ManufacturingPart,
+  ManufacturingRoundStock,
 } from './manufacturingPart'
 import { boxVolumeOf, type BoxVolume } from './cutVolumes'
 import {
@@ -24,7 +29,21 @@ import {
   tolerance,
   type RowDrill,
 } from './drillGeometry'
-import type { CutDef } from './types'
+import {
+  axialBoreOf,
+  cylinderOfBore,
+  DEG2RAD,
+  finishedExtentOf,
+  isBoreCut,
+  linearRange,
+  operationOf as roundOperationOf,
+  transverseBoreOf,
+  transverseSegment,
+  type AxialBore,
+  type Bore,
+  type TransverseBore,
+} from './roundStockGeometry'
+import type { CutDef, DowelCut, DowelNotch } from './types'
 
 export type CutWebCode = 'cut-web-review'
 export interface CutWebIssue {
@@ -181,9 +200,151 @@ function pairWeb(part: ManufacturingBoard, first: CutDef, second: CutDef): numbe
   return volume === null || drill === null ? null : rowBoxWeb(drill, volume)
 }
 
+// --- Round stock --------------------------------------------------------------------------------
+//
+// Every distance below is a conservative lower bound on the material left between two removed
+// volumes: where the exact cylinder-to-cylinder or cylinder-to-slab distance is awkward, the
+// independent separating coordinates are composed and may understate the web by a fraction. An
+// advisory that fires early is preferable to missing a thin wall in a packet.
+const positiveFinite = (n: number): boolean => Number.isFinite(n) && n > 0
+const finite = (n: number): boolean => Number.isFinite(n)
+
+function roundBoreOf(
+  cut: DowelCut,
+  extent: { lo: number; hi: number },
+  stockRadius: number,
+): Bore | null {
+  if (cut.kind === 'bore-axial') {
+    if (
+      !positiveFinite(cut.diameter) ||
+      !positiveFinite(cut.depth) ||
+      (cut.end !== '+Z' && cut.end !== '-Z')
+    )
+      return null
+    return axialBoreOf(cut, extent)
+  }
+  if (cut.kind === 'bore-transverse') {
+    if (
+      !positiveFinite(cut.diameter) ||
+      !positiveFinite(cut.depth) ||
+      !finite(cut.position) ||
+      !finite(cut.azimuth)
+    )
+      return null
+    return transverseBoreOf(cut, stockRadius)
+  }
+  return null
+}
+
+const notchIsValid = (notch: DowelNotch): boolean =>
+  positiveFinite(notch.width) &&
+  positiveFinite(notch.depth) &&
+  finite(notch.position) &&
+  finite(notch.azimuth)
+
+// Two coaxial bores leave only the axial gap between their flat ends; their radii share a centre.
+function axialAxialWeb(a: AxialBore, b: AxialBore): number {
+  return Math.max(0, a.axialLo - b.axialHi, b.axialLo - a.axialHi)
+}
+
+// An axial bore and a radial bore are skew. The axial separation is measured against the radial
+// bore's z span (which includes its radius); the radial separation is measured from the axial
+// bore's wall to the radial bore's flat inner end (which its radius does not extend past). Both
+// coordinates must separate the solids, so their hypotenuse understates the true web.
+function axialTransverseWeb(axial: AxialBore, transverse: TransverseBore): number {
+  const axialGap = Math.max(
+    0,
+    axial.axialLo - (transverse.position + transverse.radius),
+    transverse.position - transverse.radius - axial.axialHi,
+  )
+  const radialGap = Math.max(0, transverse.surface - transverse.height - axial.radius)
+  return Math.hypot(axialGap, radialGap)
+}
+
+// Two radial bores are finite cylinders on skew radial segments. The segment distance minus both
+// radii is the capsule bound: flat ends can only make the real cylinders further apart, never
+// closer, so the report is again conservative in the safe direction.
+function transverseTransverseWeb(a: TransverseBore, b: TransverseBore): number {
+  const [a0, a1] = transverseSegment(a)
+  const [b0, b1] = transverseSegment(b)
+  return Math.max(0, segmentDistance(a0, a1, b0, b1) - (a.radius + b.radius))
+}
+
+// A notch removes n·P >= R - depth over an axial slab. The bore's ranges along the notch's radial
+// direction and along z are each exact; combining their gaps as a hypotenuse understates the web
+// at the slab's corner, which the overlap pass owns when both gaps are zero.
+function boreNotchWeb(bore: Bore, notch: DowelNotch, stockRadius: number): number {
+  const cylinder = cylinderOfBore(bore)
+  const azimuth = notch.azimuth * DEG2RAD
+  const [, radialHi] = linearRange(cylinder, {
+    x: Math.cos(azimuth),
+    y: Math.sin(azimuth),
+    z: 0,
+  })
+  const radialGap = Math.max(0, stockRadius - notch.depth - radialHi)
+  const [zLo, zHi] = linearRange(cylinder, { x: 0, y: 0, z: 1 })
+  const axialGap = Math.max(
+    0,
+    notch.position - notch.width / 2 - zHi,
+    zLo - (notch.position + notch.width / 2),
+  )
+  return Math.hypot(radialGap, axialGap)
+}
+
+function roundPairWeb(
+  extent: { lo: number; hi: number },
+  stockRadius: number,
+  first: DowelCut,
+  second: DowelCut,
+): number | null {
+  if (first.kind === 'end' || second.kind === 'end') return null
+  if (isBoreCut(first) && isBoreCut(second)) {
+    const a = roundBoreOf(first, extent, stockRadius)
+    const b = roundBoreOf(second, extent, stockRadius)
+    if (a === null || b === null) return null
+    if (a.kind === 'bore-axial' && b.kind === 'bore-axial') return axialAxialWeb(a, b)
+    if (a.kind === 'bore-transverse' && b.kind === 'bore-transverse')
+      return transverseTransverseWeb(a, b)
+    return axialTransverseWeb(
+      a.kind === 'bore-axial' ? a : b as AxialBore,
+      a.kind === 'bore-transverse' ? a : b as TransverseBore,
+    )
+  }
+  const boreCut = isBoreCut(first) ? first : isBoreCut(second) ? second : null
+  const notch = first.kind === 'notch' ? first : second.kind === 'notch' ? second : null
+  if (boreCut === null || notch === null || !notchIsValid(notch)) return null
+  const bore = roundBoreOf(boreCut, extent, stockRadius)
+  return bore === null ? null : boreNotchWeb(bore, notch, stockRadius)
+}
+
+function roundStockWebs(part: ManufacturingRoundStock): CutWebIssue[] {
+  if (!positiveFinite(part.diameter) || !positiveFinite(part.length)) return []
+  const extent = finishedExtentOf(part)
+  if (extent === null) return []
+  const stockRadius = part.diameter / 2
+  const issues: CutWebIssue[] = []
+  for (let i = 0; i < part.cuts.length; i++) {
+    for (let j = i + 1; j < part.cuts.length; j++) {
+      const first = part.cuts[i]
+      const second = part.cuts[j]
+      const web = roundPairWeb(extent, stockRadius, first, second)
+      if (web === null || !(web > tolerance && web < MIN_REMAINING_WEB_MM)) continue
+      const firstWord = isBoreCut(first) ? 'Drilling' : 'Cut'
+      const secondWord = isBoreCut(second) ? 'drilling' : 'cut'
+      issues.push({
+        code: 'cut-web-review',
+        message: `${firstWord} "${first.label}" [${first.id}]: leaves a web of ${webText(web)} mm with ${secondWord} "${second.label}" [${second.id}], thinner than the ${MIN_REMAINING_WEB_MM.toFixed(2)} mm minimum; verify this is intended.`,
+        operation: roundOperationOf(first),
+      })
+    }
+  }
+  return issues
+}
+
 // Pairs are walked in (i, j) order and appended as they come, so the output is already ordered by
 // the earlier cut — the order `manufacturingChecks` turns into positional M<n> references.
 export function cutWebs(part: ManufacturingPart): CutWebIssue[] {
+  if (part.kind === 'cylinder') return roundStockWebs(part)
   if (part.kind !== 'board') return []
   const issues: CutWebIssue[] = []
   const cuts = part.cuts

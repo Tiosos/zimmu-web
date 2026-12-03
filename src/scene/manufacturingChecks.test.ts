@@ -48,7 +48,7 @@ describe('shared record manufacturing checks', () => {
       'Cut interactions involving bevelled edges or round-stock notches',
     )
     expect(before.unassessed).not.toContain('Non-finite box cut geometry')
-    expect(before.unassessed).toHaveLength(7)
+    expect(before.unassessed).toHaveLength(6)
     expect(before.unassessed).not.toContain(
       'Drilling intersections with bevelled edges (mitre and angled end cuts)',
     )
@@ -336,9 +336,9 @@ describe('shared record manufacturing checks', () => {
       },
       targets: [{ id: board.id, label: board.label, cabinetId: null, parentId: null }],
     })
-    expect(report.unassessed).toContain('Minimum remaining material on round stock')
+    expect(report.unassessed).not.toContain('Minimum remaining material on round stock')
     expect(report.unassessed).not.toContain('Minimum remaining material between cuts')
-    expect(report.unassessed).toHaveLength(7)
+    expect(report.unassessed).toHaveLength(6)
   })
 
   it('appends cut findings after drilling findings for the same part', () => {
@@ -415,7 +415,13 @@ describe('shared record manufacturing checks', () => {
       const report = manufacturingChecks(
         manufacturingParts(scene.parts, scene.materials, scene.components),
       )
-      expect(report.findings.filter((f) => f.code.startsWith('cut-'))).toEqual([])
+      // Thin webs are advisory findings, not interference: the machining fixture's round stock
+      // deliberately leaves 0.5 mm between its axial bore and both the notch and the cross bore.
+      expect(
+        report.findings.filter(
+          (f) => f.code.startsWith('cut-') && f.code !== 'cut-web-review',
+        ),
+      ).toEqual([])
     }
   })
 })
