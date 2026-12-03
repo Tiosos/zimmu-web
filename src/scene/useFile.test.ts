@@ -170,6 +170,25 @@ describe('useFile', () => {
     expect(result.current.isDirty).toBe(false)
   })
 
+  it('recoverySnapshot serializes current state without changing the saved baseline', async () => {
+    const { result } = renderHook(() => useFile(makeInput()))
+    await waitFor(() => expect(result.current.fileReady).toBe(true))
+    act(() => result.current.setProjectName('Kitchen / Build'))
+    const dirtyBefore = result.current.isDirty
+    expect(dirtyBefore).toBe(true)
+
+    const snapshot = result.current.recoverySnapshot()
+
+    expect(snapshot.filename).toBe('Kitchen - Build-recovery.zimmu')
+    const recovered = parseFile(snapshot.text)
+    expect(recovered.version).toBe(FILE_FORMAT_VERSION)
+    expect(recovered.name).toBe('Kitchen / Build')
+    expect(recovered.camera).toEqual(CAMERA)
+    expect(recovered.scene).toEqual(FIXTURE.scene)
+    expect(recovered.project).toEqual(result.current.project)
+    expect(result.current.isDirty).toBe(dirtyBefore)
+  })
+
   it('saves installed immutable snapshots and restores them independently of company sign-in', async () => {
     const scene = installCataloguePackage(FIXTURE.scene, packageFixture())
     const write = vi.fn().mockResolvedValue(undefined)
