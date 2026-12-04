@@ -2910,6 +2910,99 @@ describe('v20 face frames', () => {
   })
 })
 
+describe('current .zimmu contract', () => {
+  const PARAMS = {
+    width: 600,
+    height: 720,
+    depth: 560,
+    carcaseMaterial: 'Ply18',
+    backMaterial: 'Ply18',
+    frontMaterial: 'Ply18',
+    frameMaterial: 'Ply18',
+    hasTop: true,
+    backMode: 'captured',
+    baseMode: 'none',
+    toeKickHeight: 100,
+    toeKickSetback: 50,
+    frontMount: 'overlay',
+    frontReveal: 3,
+    section: { id: 'sec_1', size: { kind: 'equal' }, content: { kind: 'leaf' } },
+    jointMethod: 'butt-screw',
+  }
+  const fileAt = (version: number, params: Record<string, unknown>) =>
+    JSON.stringify({
+      ...FIXTURE,
+      version,
+      scene: {
+        parts: [],
+        materials: { Ply18: { thickness: 18 } },
+        hardware: [],
+        joints: [],
+        components: [
+          {
+            kind: 'carcase',
+            id: 'cmp_a',
+            label: 'A',
+            parentId: null,
+            position: { x: 0, y: 0, z: 0 },
+            rotation: { x: 0, y: 0, z: 0 },
+            rotationOrder: 'XYZ',
+            visible: true,
+            params,
+          },
+        ],
+      },
+    })
+
+  it('rejects invalid carcase params in a current-version file with the field path', () => {
+    expect(() =>
+      parseFile(fileAt(FILE_FORMAT_VERSION, { ...PARAMS, jointMethod: undefined })),
+    ).toThrowError(/file\.scene\.components\[0\]\.params\.jointMethod/)
+  })
+
+  it('demotes the same carcase in a legacy file without inventing defaults', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const parsed = parseFile(fileAt(20, { ...PARAMS, jointMethod: undefined }))
+    expect(parsed.scene.components[0].kind).toBe('group')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('has invalid params'))
+    warn.mockRestore()
+  })
+
+  it('keeps best-effort parsing for a future file with invalid params', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const parsed = parseFile(fileAt(FILE_FORMAT_VERSION + 1, { ...PARAMS, jointMethod: undefined }))
+    expect(parsed.scene.components[0].kind).toBe('group')
+    warn.mockRestore()
+  })
+
+  it('preserves unknown future keys through parse and re-parse', () => {
+    const once = parseFile(fileAt(FILE_FORMAT_VERSION, { ...PARAMS, futureField: 7 }))
+    const component = once.scene.components[0]
+    expect(component.kind).toBe('carcase')
+    if (component.kind !== 'carcase') return
+    expect((component.params as unknown as Record<string, unknown>).futureField).toBe(7)
+    expect(parseFile(JSON.stringify(once))).toEqual(once)
+  })
+
+  it('openFile shows the validation path in fileError', async () => {
+    const handle = {
+      name: 'bad.zimmu',
+      getFile: vi
+        .fn()
+        .mockResolvedValue({
+          text: vi.fn().mockResolvedValue(fileAt(FILE_FORMAT_VERSION, { ...PARAMS, width: -1 })),
+        }),
+    } as unknown as FileSystemFileHandle
+    vi.stubGlobal('showOpenFilePicker', vi.fn().mockResolvedValue([handle]))
+    const { result } = renderHook(() => useFile(makeInput()))
+    await waitFor(() => expect(result.current.fileReady).toBe(true))
+    await act(async () => {
+      await result.current.openFile()
+    })
+    expect(result.current.fileError).toContain('file.scene.components[0].params.width')
+  })
+})
+
 describe('parseFile releases', () => {
   const envelope = (releases?: unknown): string =>
     JSON.stringify({
