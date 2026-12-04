@@ -15,6 +15,7 @@
     "coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
+    "benchmark:platform": "node scripts/benchmark-platform.mjs",
     "preview": "vite preview",
     "build:catalogue": "tsc -p tsconfig.catalogue.json && vite build --config vite.catalogue.config.ts",
     "start:catalogue": "node dist-catalogue/server.js"
