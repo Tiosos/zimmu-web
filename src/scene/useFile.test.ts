@@ -170,6 +170,78 @@ describe('useFile', () => {
     expect(result.current.isDirty).toBe(false)
   })
 
+  it('keeps an edit made during a write dirty and saves it on the next write', async () => {
+    const releaseWrite: Array<() => void> = []
+    const write = vi.fn(
+      (_content: string) =>
+        new Promise<void>((resolve) => {
+          releaseWrite.push(resolve)
+        }),
+    )
+    const mockWritable = { write, close: vi.fn().mockResolvedValue(undefined) }
+    const mockHandle = {
+      name: 'project.zimmu',
+      createWritable: vi.fn().mockResolvedValue(mockWritable),
+    } as unknown as FileSystemFileHandle
+    vi.stubGlobal('showSaveFilePicker', vi.fn().mockResolvedValue(mockHandle))
+
+    const board: BoardPart = {
+      kind: 'board',
+      id: 'b_late',
+      label: 'Late edit',
+      length: 600,
+      width: 400,
+      thickness: 18,
+      grain: 'length',
+      material: '18mm Ply',
+      color: '#c8a97e',
+      position: { x: 0, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0 },
+      rotationOrder: 'XYZ',
+      cuts: [],
+      visible: true,
+      parentId: null,
+      driven: false,
+    }
+    const initialScene = makeInput().scene
+    const { result, rerender } = renderHook(({ scene }) => useFile(makeInput({ scene })), {
+      initialProps: { scene: initialScene },
+    })
+    await waitFor(() => expect(result.current.fileReady).toBe(true))
+
+    let firstSave!: Promise<void>
+    act(() => {
+      firstSave = result.current.saveFile()
+    })
+    await waitFor(() => expect(write).toHaveBeenCalledOnce())
+    expect(JSON.parse(write.mock.calls[0][0] as string).scene.parts).toHaveLength(0)
+
+    rerender({ scene: { ...initialScene, parts: [board] } })
+    act(() => result.current.setProjectName('Renamed during save'))
+    await act(async () => {
+      releaseWrite[0]()
+      await firstSave
+    })
+
+    expect(result.current.isDirty).toBe(true)
+    expect(window.showSaveFilePicker).toHaveBeenCalledTimes(1)
+
+    let secondSave!: Promise<void>
+    act(() => {
+      secondSave = result.current.saveFile()
+    })
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      releaseWrite[1]()
+      await secondSave
+    })
+
+    const reopened = parseFile(write.mock.calls[1][0] as string)
+    expect(reopened.name).toBe('Renamed during save')
+    expect(reopened.scene.parts).toEqual([board])
+    expect(result.current.isDirty).toBe(false)
+  })
+
   it('recoverySnapshot serializes current state without changing the saved baseline', async () => {
     const { result } = renderHook(() => useFile(makeInput()))
     await waitFor(() => expect(result.current.fileReady).toBe(true))
@@ -2987,11 +3059,9 @@ describe('current .zimmu contract', () => {
   it('openFile shows the validation path in fileError', async () => {
     const handle = {
       name: 'bad.zimmu',
-      getFile: vi
-        .fn()
-        .mockResolvedValue({
-          text: vi.fn().mockResolvedValue(fileAt(FILE_FORMAT_VERSION, { ...PARAMS, width: -1 })),
-        }),
+      getFile: vi.fn().mockResolvedValue({
+        text: vi.fn().mockResolvedValue(fileAt(FILE_FORMAT_VERSION, { ...PARAMS, width: -1 })),
+      }),
     } as unknown as FileSystemFileHandle
     vi.stubGlobal('showOpenFilePicker', vi.fn().mockResolvedValue([handle]))
     const { result } = renderHook(() => useFile(makeInput()))

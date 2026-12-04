@@ -86,6 +86,17 @@ function serialize(envelope: ZimmuFile): string {
   )
 }
 
+// The bytes on disk come from one envelope. Freeze its scene/project/name with the text so a write
+// that overlaps an edit leaves the baseline at what was actually written, not at the live refs.
+type SavedBaseline = { scene: string; projectName: string; project: string }
+function baselineOf(envelope: ZimmuFile): SavedBaseline {
+  return {
+    scene: sceneJson(envelope.scene),
+    projectName: envelope.name,
+    project: JSON.stringify(envelope.project),
+  }
+}
+
 const KNOWN_JOINT_KINDS = ['dado', 'halflap', 'mortise-tenon', 'finger', 'tongue-groove', 'screw']
 
 // Early migration fixtures — and real files from before the full envelope settled — can omit
@@ -638,6 +649,15 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     }
   }
 
+  const dirtyAfterWrite = useCallback(
+    (baseline: SavedBaseline, savedReleases: ReleaseEntry[]): boolean =>
+      releasesRef.current !== savedReleases ||
+      sceneJson(sceneRef.current) !== baseline.scene ||
+      projectNameRef.current !== baseline.projectName ||
+      JSON.stringify(projectRef.current) !== baseline.project,
+    [],
+  )
+
   // A shell failure still has the live hooks above, but the file menu sits outside that boundary.
   // Hand the text back to App to deliver: src/scene/ must not depend on a DOM download helper.
   const recoverySnapshot = (): { text: string; filename: string } => {
@@ -671,20 +691,22 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
         return
       }
       const savedReleases = releasesRef.current
-      const content = serialize(buildEnvelope())
+      const envelope = buildEnvelope()
+      const baseline = baselineOf(envelope)
+      const content = serialize(envelope)
       const writable = await handle.createWritable()
       await writable.write(content)
       await writable.close()
       if (createdAtRef.current === null) createdAtRef.current = new Date().toISOString()
       await idb.writeHandle(handle)
       handleRef.current = handle
-      lastSavedSceneRef.current = JSON.stringify(sceneRef.current)
-      lastSavedProjectNameRef.current = projectNameRef.current
-      lastSavedProjectRef.current = JSON.stringify(projectRef.current)
+      lastSavedSceneRef.current = baseline.scene
+      lastSavedProjectNameRef.current = baseline.projectName
+      lastSavedProjectRef.current = baseline.project
       lastSavedReleasesRef.current = savedReleases
       pendingMigrationRef.current = false
-      // A release recorded while the file was being written is not in the bytes on disk.
-      const stillDirty = releasesRef.current !== savedReleases
+      // Edits (including a release) made while the write was in flight are not in those bytes.
+      const stillDirty = dirtyAfterWrite(baseline, savedReleases)
       isDirtyRef.current = stillDirty
       setFileName(handle.name)
       setIsDirty(stillDirty)
@@ -692,7 +714,7 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     } catch (err) {
       if ((err as { name?: string }).name !== 'AbortError') showError('Save failed')
     }
-  }, [showError])
+  }, [dirtyAfterWrite, showError])
 
   const saveFile = useCallback(async () => {
     // A converted legacy project must be written to a new file first, leaving its v20 source
@@ -703,24 +725,26 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     }
     try {
       const savedReleases = releasesRef.current
-      const content = serialize(buildEnvelope())
+      const envelope = buildEnvelope()
+      const baseline = baselineOf(envelope)
+      const content = serialize(envelope)
       const writable = await handleRef.current.createWritable()
       await writable.write(content)
       await writable.close()
       await idb.writeHandle(handleRef.current)
-      lastSavedSceneRef.current = JSON.stringify(sceneRef.current)
-      lastSavedProjectNameRef.current = projectNameRef.current
-      lastSavedProjectRef.current = JSON.stringify(projectRef.current)
+      lastSavedSceneRef.current = baseline.scene
+      lastSavedProjectNameRef.current = baseline.projectName
+      lastSavedProjectRef.current = baseline.project
       lastSavedReleasesRef.current = savedReleases
       pendingMigrationRef.current = false
-      const stillDirty = releasesRef.current !== savedReleases
+      const stillDirty = dirtyAfterWrite(baseline, savedReleases)
       isDirtyRef.current = stillDirty
       setIsDirty(stillDirty)
       setFileError(null)
     } catch (err) {
       if ((err as { name?: string }).name !== 'AbortError') showError('Save failed')
     }
-  }, [saveAsFile, showError])
+  }, [dirtyAfterWrite, saveAsFile, showError])
 
   const openFile = useCallback(async () => {
     if (!guardUnsaved()) return
