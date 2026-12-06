@@ -105,6 +105,41 @@ describe('useScene geometry lifecycle', () => {
     expect(result.current.pendingIds.has(id)).toBe(false)
   })
 
+  it('builds a shared shape once and keeps it when one owner is removed', async () => {
+    mockBuildPart.mockResolvedValue(GEOMETRY)
+    const twin = { ...BOARD, id: 'board_twin', label: 'Board 2', position: { x: 300, y: 0, z: 0 } }
+    const { result } = renderHook(() => useScene())
+    act(() => result.current.replaceScene({ ...WITH_BOARD, parts: [BOARD, twin] }))
+    await waitFor(() => expect(result.current.geometries.size).toBe(2))
+
+    // One kernel warm-up call plus one build for the identical 200 x 100 x 25 shape.
+    expect(mockBuildPart).toHaveBeenCalledTimes(2)
+    const shared = result.current.geometries.get(BOARD.id)
+    expect(result.current.geometries.get(twin.id)).toBe(shared)
+
+    const callsBeforeRemoval = mockBuildPart.mock.calls.length
+    act(() => result.current.onRemove(BOARD.id))
+    expect(result.current.geometries.has(BOARD.id)).toBe(false)
+    expect(result.current.geometries.get(twin.id)).toBe(shared)
+    expect(mockBuildPart).toHaveBeenCalledTimes(callsBeforeRemoval)
+  })
+
+  it('rebuilds only the part whose shape changed', async () => {
+    mockBuildPart.mockResolvedValue(GEOMETRY)
+    const twin = { ...BOARD, id: 'board_twin', label: 'Board 2', position: { x: 300, y: 0, z: 0 } }
+    const { result } = renderHook(() => useScene())
+    act(() => result.current.replaceScene({ ...WITH_BOARD, parts: [BOARD, twin] }))
+    await waitFor(() => expect(result.current.geometries.size).toBe(2))
+
+    const shared = result.current.geometries.get(BOARD.id)
+    const callsBeforeEdit = mockBuildPart.mock.calls.length
+    act(() => result.current.onUpdate(BOARD.id, (part) => ({ ...part, length: 300 })))
+    await waitFor(() => expect(result.current.geometries.get(BOARD.id)).not.toBe(shared))
+
+    expect(result.current.geometries.get(twin.id)).toBe(shared)
+    expect(mockBuildPart).toHaveBeenCalledTimes(callsBeforeEdit + 1)
+  })
+
   it('replaceScene clears geometry errors and invalidates in-flight builds', async () => {
     let release: (value: typeof GEOMETRY) => void = () => {}
     mockBuildPart.mockImplementation((spec: { length: number }) =>
