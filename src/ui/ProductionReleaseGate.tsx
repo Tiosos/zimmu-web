@@ -6,17 +6,47 @@ import {
   type ProductionReleaseRecord,
 } from './productionReleaseAssessment'
 import {
+  isReadable,
   sha256Hex,
+  type ProductionRelease,
+  type ReleaseEntry,
   type RecordRefusal,
   type RecordReleaseInput,
   type RecordReleaseResult,
 } from '../scene/releases'
+import type { ProjectStructure } from '../scene/projectStructure'
+import {
+  buildHandoffContract,
+  validateHandoffContract,
+  type HandoffRefusal,
+} from '../scene/workflowHandoff'
 import { MAX_PACKET_BYTES, inspectProductionPacket } from './verifyProductionPacket'
 import { downloadBlob } from './download'
+
+export interface ReleaseHandoffConfig {
+  project: ProjectStructure
+  releases: readonly ReleaseEntry[]
+  fileFormatVersion: number
+  appVersion: string
+}
 
 export interface ReleaseRecording {
   captureSource: () => string
   onRecord: (input: RecordReleaseInput) => Promise<RecordReleaseResult>
+  handoff?: ReleaseHandoffConfig
+}
+
+const HANDOFF_REFUSAL_TEXT: Record<HandoffRefusal, string> = {
+  'unreadable-release': 'This release entry cannot be read.',
+  'packet-hash-mismatch': 'The selected ZIP is not the packet this release recorded.',
+  'invalid-manifest': 'The selected packet has no readable production manifest.',
+  'source-mismatch': 'The packet manifest does not match the release source digest.',
+  'invalid-source': 'The frozen release source is not readable.',
+  'invalid-assessment': 'This release assessment is blocked or internally inconsistent.',
+  'invalid-project-snapshot': 'The project snapshot is not readable.',
+  'invalid-item': 'An item references an ID missing from the frozen snapshot.',
+  'invalid-cutlist': 'A cutlist number must be exactly six digits.',
+  'invalid-revision': 'The release revision chain is inconsistent.',
 }
 
 type Recordable = 'match' | 'mismatch' | 'no-digest' | null
@@ -58,6 +88,10 @@ export function ProductionReleaseGate({
   const [recordMessage, setRecordMessage] = useState('')
   const [recorded, setRecorded] = useState(false)
   const [recordBusy, setRecordBusy] = useState(false)
+  const [handoffRelease, setHandoffRelease] = useState<ProductionRelease | null>(null)
+  const [handoffFile, setHandoffFile] = useState<File | null>(null)
+  const [handoffBusy, setHandoffBusy] = useState(false)
+  const [handoffMessage, setHandoffMessage] = useState('')
   useEffect(() => {
     alive.current = true
     return () => {
@@ -72,6 +106,9 @@ export function ProductionReleaseGate({
     setRecordMessage('')
     setRecorded(false)
     setAcknowledged(false)
+    setHandoffRelease(null)
+    setHandoffFile(null)
+    setHandoffMessage('')
   }
   const assess = async () => {
     reset()
@@ -152,6 +189,7 @@ export function ProductionReleaseGate({
       if (!alive.current) return
       if (outcome.ok) {
         setRecorded(true)
+        setHandoffRelease(outcome.release)
         setRecordMessage(`Recorded as revision ${outcome.release.revision}.`)
       } else setRecordMessage(REFUSAL_TEXT[outcome.reason])
     } catch (error) {
@@ -163,6 +201,58 @@ export function ProductionReleaseGate({
       if (alive.current) setRecordBusy(false)
     }
   }
+  const exportHandoff = async () => {
+    const config = recording?.handoff
+    if (!config || !handoffRelease) return
+    if (!recorded && !handoffFile) {
+      setHandoffMessage('Choose the original handoff JSON to reuse its frozen project snapshot.')
+      return
+    }
+    setHandoffBusy(true)
+    setHandoffMessage('')
+    try {
+      let project = config.project
+      if (handoffFile) {
+        const previous = await validateHandoffContract(JSON.parse(await handoffFile.text()))
+        project = JSON.parse(previous.projectSnapshot.json) as ProjectStructure
+      }
+      const result = await buildHandoffContract({
+        release: handoffRelease,
+        packet,
+        project,
+        fileFormatVersion: config.fileFormatVersion,
+        appVersion: config.appVersion,
+      })
+      if (!result.ok) {
+        setHandoffMessage(HANDOFF_REFUSAL_TEXT[result.reason])
+        return
+      }
+      let name = 'project'
+      try {
+        const source = JSON.parse(handoffRelease.source) as { projectName?: unknown }
+        if (typeof source.projectName === 'string' && source.projectName.trim())
+          name = source.projectName
+      } catch {
+        // The builder already validated the frozen source; keep a safe filename if this parse fails.
+      }
+      const safeName = name.replace(/[\\/:*?"<>|]/g, '-') || 'project'
+      downloadBlob(
+        JSON.stringify(result.contract, null, 2) + '\n',
+        `${safeName}-handoff-r${handoffRelease.revision}.json`,
+        'application/json',
+      )
+      setHandoffMessage(
+        'Handoff contract exported. It remains a candidate until workflow acknowledgement.',
+      )
+    } catch (error) {
+      setHandoffMessage(
+        error instanceof Error ? error.message : 'Handoff contract could not be built.',
+      )
+    } finally {
+      if (alive.current) setHandoffBusy(false)
+    }
+  }
+  const handoffReleases = (recording?.handoff?.releases ?? []).filter(isReadable)
   const openReviewItems =
     record?.findings.filter((f) => f.category === 'review-required').length ?? 0
   const needsAcknowledgment = record?.status === 'review-required'
@@ -340,6 +430,57 @@ export function ProductionReleaseGate({
           </>
         )}
       </div>
+      {recording?.handoff && (
+        <div className="my-3 border-t pt-3">
+          <h4>Workflow handoff contract</h4>
+          <p>
+            Export an inspectable JSON contract for a recorded release. It carries frozen project
+            identity and remains a candidate until the workflow acknowledges a matching receipt.
+          </p>
+          <label className="block">
+            Recorded release{' '}
+            <select
+              value={handoffRelease?.id ?? ''}
+              disabled={handoffBusy}
+              onChange={(event) => {
+                const id = event.target.value
+                setHandoffRelease(handoffReleases.find((release) => release.id === id) ?? null)
+                setHandoffMessage('')
+              }}
+            >
+              <option value="">Choose a recorded release</option>
+              {handoffReleases.map((release) => (
+                <option key={release.id} value={release.id}>
+                  Revision {release.revision} · {release.packetSha256.slice(0, 12)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            Original handoff JSON (required after reload){' '}
+            <input
+              type="file"
+              accept=".json"
+              disabled={handoffBusy}
+              onChange={(event) => {
+                setHandoffFile(event.target.files?.[0] ?? null)
+                setHandoffMessage('')
+              }}
+            />
+          </label>
+          <Button
+            disabled={handoffBusy || handoffRelease === null || (!recorded && !handoffFile)}
+            onClick={() => void exportHandoff()}
+          >
+            Export handoff contract
+          </Button>
+          {handoffMessage && (
+            <p role={handoffMessage.startsWith('Handoff contract exported') ? 'status' : 'alert'}>
+              {handoffMessage}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   )
 }

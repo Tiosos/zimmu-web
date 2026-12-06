@@ -143,6 +143,7 @@ const releaseSpy = vi.hoisted(() => ({
 }))
 
 vi.mock('./scene/useFile', () => ({
+  FILE_FORMAT_VERSION: 43,
   useFile: () => ({
     fileReady: true,
     releases: releaseSpy.releases,
