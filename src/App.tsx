@@ -2,7 +2,7 @@ import type { OpeningTransient } from './ui/OpeningMotionWorkspace'
 import { openingSignature } from './scene/openingMotion'
 import { Suspense, useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useScene } from './scene/useScene'
-import { useFile } from './scene/useFile'
+import { FILE_FORMAT_VERSION, useFile } from './scene/useFile'
 import { useInteractionMode } from './scene/useInteractionMode'
 import { drawingDeckInputs } from './ui/drawingDeckInputs'
 import { useJointSuggestions } from './ui/useJointSuggestions'
@@ -1494,6 +1494,12 @@ function App() {
                 ? {
                     captureSource: () => captureProductionSource(packetInputs),
                     onRecord: recordRelease,
+                    handoff: {
+                      project,
+                      releases,
+                      fileFormatVersion: FILE_FORMAT_VERSION,
+                      appVersion: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
+                    },
                     releases,
                     integrity: releaseIntegrity,
                     onCompare: (release) => {

@@ -1,7 +1,13 @@
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { ProductionReleaseGate, type ReleaseRecording } from './ProductionReleaseGate'
+import {
+  ProductionReleaseGate,
+  type ReleaseHandoffConfig,
+  type ReleaseRecording,
+} from './ProductionReleaseGate'
 import * as release from './productionReleaseAssessment'
+import * as handoff from '../scene/workflowHandoff'
+import * as download from './download'
 import { sha256Hex, type RecordRefusal } from '../scene/releases'
 import {
   readyAssessment,
@@ -36,6 +42,7 @@ function setup(options: {
   live?: string
   manifest?: string | null
   outcome?: Awaited<ReturnType<ReleaseRecording['onRecord']>>
+  handoff?: ReleaseHandoffConfig
 }) {
   vi.spyOn(release, 'assessProductionRelease').mockResolvedValue(assessed(options.status))
   vi.spyOn(release, 'packetSourceSha256').mockResolvedValue(
@@ -49,6 +56,7 @@ function setup(options: {
   const recording: ReleaseRecording = {
     captureSource: () => options.live ?? SOURCE_A,
     onRecord,
+    handoff: options.handoff,
   }
   render(<ProductionReleaseGate packet={new Uint8Array([1])} recording={recording} />)
   fireEvent.change(screen.getByLabelText('Release context'), { target: { value: 'initial' } })
@@ -289,6 +297,48 @@ it('locks the assessment inputs while a record is in flight', async () => {
   settle({ ok: false, reason: 'stale' })
   await screen.findByText('The release list changed. Try again.')
   expect(controls().map((control) => control.disabled)).toEqual([false, false, false, false])
+})
+
+it('exports a handoff contract for a recorded release', async () => {
+  const built = vi.spyOn(handoff, 'buildHandoffContract').mockResolvedValue({
+    ok: true,
+    contract: { contractId: 'project_1:abc', status: 'candidate' } as never,
+  })
+  const downloaded = vi.spyOn(download, 'downloadBlob').mockImplementation(() => undefined)
+  const recordedRelease = {
+    id: 'rel_1',
+    revision: 1,
+    source: JSON.stringify({ projectName: 'Kitchen' }),
+  } as never
+  setup({
+    handoff: {
+      project: { id: 'project_1', areas: [] },
+      releases: [],
+      fileFormatVersion: 43,
+      appVersion: '0.0.0',
+    },
+    outcome: { ok: true, releases: [], release: recordedRelease },
+  })
+  fireEvent.change(await screen.findByLabelText('Released by'), { target: { value: 'Sam' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Record release' }))
+  await screen.findByText('Recorded as revision 1.')
+
+  const exportButton = screen.getByRole('button', { name: 'Export handoff contract' })
+  expect((exportButton as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.click(exportButton)
+  await screen.findByText(/Handoff contract exported/)
+  expect(built).toHaveBeenCalledWith(
+    expect.objectContaining({
+      release: recordedRelease,
+      fileFormatVersion: 43,
+      appVersion: '0.0.0',
+    }),
+  )
+  expect(downloaded).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.stringContaining('handoff-r1.json'),
+    'application/json',
+  )
 })
 
 it('does not read the packet source digest when the gate has no recording', async () => {
