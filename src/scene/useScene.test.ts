@@ -4418,9 +4418,11 @@ describe('useScene — geometry engine failure', () => {
   it('does not call a single part failure an engine failure once the engine has worked', async () => {
     const { result } = renderSeeded()
     await waitFor(() => expect(result.current.occtReady).toBe(true))
+    // A second board has the same shape as the seeded one and would reuse its cached geometry
+    // without a build. A cylinder is a distinct shape and really does reach the worker.
     mockBuildPart.mockRejectedValueOnce(new Error('cut is outside the board'))
     act(() => {
-      result.current.onAdd('board')
+      result.current.onAdd('cylinder')
     })
     await waitFor(() => expect(result.current.errors.size).toBe(1))
     expect(result.current.occtFailure).toBeNull()

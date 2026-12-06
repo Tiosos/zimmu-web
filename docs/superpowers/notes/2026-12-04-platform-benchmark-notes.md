@@ -3,6 +3,7 @@
 **Decision gate:** `docs/superpowers/plans/2026-09-29-design-to-manufacturing-architecture.md` → _Platform decision gate_
 **Method:** `scripts/benchmark-platform.mjs` (`pnpm benchmark:platform`), Vite dev on port 5178, headless Chromium with `--enable-precise-memory-info`
 **Raw output:** `test-results/platform-benchmark.json` (gitignored; regenerate with the command below)
+**2026-12-04 follow-up:** `2026-12-04-viewport-profile-notes.md` refines the interaction numbers below. The first pass dragged the scene while geometry was still building; with geometry settled both fixtures render at 60 fps, and the real bottleneck was per-part geometry construction. Sharing geometry by `shapeKey` cut stress-case geometry-ready time from 127 s to 30 s. The browser decision is unchanged.
 
 ## Fixtures
 

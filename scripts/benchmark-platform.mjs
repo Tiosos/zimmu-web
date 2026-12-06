@@ -18,6 +18,18 @@ const occtTimeout = 120_000
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const summary = (values) => {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  return {
+    samples: sorted.length,
+    medianMs: sorted[Math.floor(sorted.length / 2)],
+    p95Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
+    maxMs: sorted[sorted.length - 1],
+  }
+}
+const metric = (metrics, name) => metrics.find((entry) => entry.name === name)?.value ?? 0
+
 async function waitForServer() {
   const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
@@ -180,7 +192,20 @@ async function measureUi(page, label) {
     { timeout: occtTimeout },
   )
   const openMs = Date.now() - openStart
+  // The first node appears before the geometry worker has built every part. Wait for the tree's
+  // pending spinners to clear so the drag measures a settled scene, not the build in progress.
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid^="node-"] .animate-spin').length === 0,
+    null,
+    { timeout: occtTimeout },
+  )
+  const geometryReadyMs = Date.now() - openStart
   const heapAfterOpen = await heap()
+
+  await page.evaluate(() => window.__zimmuViewportProfile?.reset())
+  const client = await page.context().newCDPSession(page)
+  await client.send('Performance.enable')
+  const metricsBefore = (await client.send('Performance.getMetrics')).metrics
 
   await page.evaluate(() => {
     const frames = []
@@ -230,6 +255,30 @@ async function measureUi(page, label) {
       fps: duration > 0 ? ((frames.length - 1) * 1000) / duration : null,
     }
   })
+  const metricsAfter = (await client.send('Performance.getMetrics')).metrics
+  await client.detach()
+  const cdp = {
+    scriptMs:
+      1000 * (metric(metricsAfter, 'ScriptDuration') - metric(metricsBefore, 'ScriptDuration')),
+    layoutMs:
+      1000 * (metric(metricsAfter, 'LayoutDuration') - metric(metricsBefore, 'LayoutDuration')),
+    recalcStyleMs:
+      1000 *
+      (metric(metricsAfter, 'RecalcStyleDuration') - metric(metricsBefore, 'RecalcStyleDuration')),
+    taskMs: 1000 * (metric(metricsAfter, 'TaskDuration') - metric(metricsBefore, 'TaskDuration')),
+  }
+  const rawProfile = await page.evaluate(() => window.__zimmuViewportProfile?.sample() ?? null)
+  const viewport = rawProfile
+    ? {
+        drawCalls: rawProfile.drawCalls,
+        triangles: rawProfile.triangles,
+        meshes: rawProfile.meshes,
+        edgeLines: rawProfile.edgeLines,
+        frameIntervals: summary(rawProfile.frameIntervals),
+        frameCpu: summary(rawProfile.frameCpu),
+        rayMs: summary(rawProfile.rayMs),
+      }
+    : null
 
   await page.getByRole('button', { name: '+ Board', exact: true }).click()
   await page.waitForFunction(() => document.body.innerText.includes('● Unsaved'))
@@ -242,6 +291,7 @@ async function measureUi(page, label) {
   return {
     label,
     openMs,
+    geometryReadyMs,
     saveMs,
     heapBefore,
     heapAfterOpen,
@@ -250,6 +300,8 @@ async function measureUi(page, label) {
         ? null
         : (heapAfterOpen - heapBefore) / (1024 * 1024),
     interaction,
+    cdp,
+    viewport,
   }
 }
 
@@ -308,6 +360,7 @@ try {
       'openMs/saveMs are UI wall clock including Playwright polling, not an in-app instrumentation.',
       'Heap growth uses Chrome performance.memory with --enable-precise-memory-info; it is a JS heap figure, not the WASM module RSS.',
       'The 19-module fixture follows the reference facts but is not a site-verified reproduction; the 57-module fixture is a synthetic stress case. Both were opened in the UI.',
+      'viewport counters come from the DEV-only hook in src/render/viewport.tsx; CDP durations cover the synthetic drag only.',
     ],
   }
   const output = path.join(root, 'test-results', 'platform-benchmark.json')

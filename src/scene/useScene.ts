@@ -241,6 +241,13 @@ export function useScene(): UseSceneResult {
   const prevShapeKeys = useRef<Map<PartId, string>>(new Map())
   const buildSeq = useRef<Map<PartId, number>>(new Map())
   const geometriesRef = useRef<Map<PartId, THREE.BufferGeometry>>(new Map())
+  // Geometry is a pure function of shapeKey: id, position, material and colour never affect the
+  // solid. Share one BufferGeometry across every part with the same shape, with a refcount so
+  // removing one part cannot dispose a shape another still draws.
+  const geometryByShape = useRef<Map<string, THREE.BufferGeometry>>(new Map())
+  const shapeUsers = useRef<Map<string, Set<PartId>>>(new Map())
+  const activeShapeKeys = useRef<Map<PartId, string>>(new Map())
+  const inFlightShapes = useRef<Map<string, Promise<THREE.BufferGeometry>>>(new Map())
   const isMounted = useRef(true)
   const occtReadyRef = useRef(false)
   const labelCounter = useMemo(() => {
@@ -310,8 +317,59 @@ export function useScene(): UseSceneResult {
       })
   }, [retryNonce])
 
+  const releasePartGeometry = useCallback((id: PartId) => {
+    const key = activeShapeKeys.current.get(id)
+    if (key === undefined) return
+    activeShapeKeys.current.delete(id)
+    const users = shapeUsers.current.get(key)
+    if (users === undefined) return
+    users.delete(id)
+    if (users.size === 0) {
+      geometryByShape.current.get(key)?.dispose()
+      geometryByShape.current.delete(key)
+      shapeUsers.current.delete(key)
+    }
+  }, [])
+
+  const adoptGeometry = useCallback((id: PartId, key: string, built: THREE.BufferGeometry) => {
+    if (activeShapeKeys.current.get(id) !== key) releasePartGeometry(id)
+    let cached = geometryByShape.current.get(key)
+    if (cached === undefined) {
+      cached = built
+      geometryByShape.current.set(key, cached)
+    } else if (cached !== built) {
+      // Two callers raced before the in-flight map was set; keep the adopted one.
+      built.dispose()
+    }
+    let users = shapeUsers.current.get(key)
+    if (users === undefined) {
+      users = new Set()
+      shapeUsers.current.set(key, users)
+    }
+    users.add(id)
+    activeShapeKeys.current.set(id, key)
+    geometriesRef.current.set(id, cached)
+  }, [releasePartGeometry])
+
+  const buildSharedGeometry = useCallback(
+    (key: string, part: Part): Promise<THREE.BufferGeometry> => {
+      const inFlight = inFlightShapes.current.get(key)
+      if (inFlight !== undefined) return inFlight
+      const promise = getOcct()
+        .buildPart(buildSpecForPart(part))
+        .then((data) => buildGeometry(data))
+        .finally(() => {
+          inFlightShapes.current.delete(key)
+        })
+      inFlightShapes.current.set(key, promise)
+      return promise
+    },
+    [],
+  )
+
   useEffect(() => {
     const partIds = new Set(scene.parts.map((p) => p.id))
+    let reused = false
 
     for (const part of scene.parts) {
       const key = shapeKey(part)
@@ -320,16 +378,32 @@ export function useScene(): UseSceneResult {
       const seq = (buildSeq.current.get(part.id) ?? 0) + 1
       buildSeq.current.set(part.id, seq)
       prevShapeKeys.current.set(part.id, key)
+      const cached = geometryByShape.current.get(key)
+      if (cached !== undefined) {
+        adoptGeometry(part.id, key, cached)
+        // A retry may have invalidated this part while another part still owns the shape.
+        setErrors((prev) => {
+          if (!prev.has(part.id)) return prev
+          const next = new Map(prev)
+          next.delete(part.id)
+          return next
+        })
+        setPendingIds((prev) => {
+          if (!prev.has(part.id)) return prev
+          const next = new Set(prev)
+          next.delete(part.id)
+          return next
+        })
+        reused = true
+        continue
+      }
       setPendingIds((prev) => new Set(prev).add(part.id))
 
-      getOcct()
-        .buildPart(buildSpecForPart(part))
-        .then((data) => {
+      buildSharedGeometry(key, part)
+        .then((geo) => {
           if (!isMounted.current) return
           if (buildSeq.current.get(part.id) !== seq) return
-          const geo = buildGeometry(data)
-          geometriesRef.current.get(part.id)?.dispose()
-          geometriesRef.current.set(part.id, geo)
+          adoptGeometry(part.id, key, geo)
           if (!occtReadyRef.current) {
             occtReadyRef.current = true
             setOcctReady(true)
@@ -360,6 +434,7 @@ export function useScene(): UseSceneResult {
           if (!occtReadyRef.current) setOcctFailure(errorMessage(err))
         })
     }
+    if (reused) setGeometries(new Map(geometriesRef.current))
 
     // `buildSeq` is the lifecycle registry, not `geometriesRef`: a part enters it before its worker
     // request starts, so it also covers a part deleted before its first geometry ever exists.
@@ -368,7 +443,7 @@ export function useScene(): UseSceneResult {
       if (!partIds.has(id)) removed.push(id)
     }
     for (const id of removed) {
-      geometriesRef.current.get(id)?.dispose()
+      releasePartGeometry(id)
       geometriesRef.current.delete(id)
       prevShapeKeys.current.delete(id)
       // Deleting the sequence invalidates any in-flight completion: its captured seq can no longer
@@ -389,7 +464,7 @@ export function useScene(): UseSceneResult {
         return next
       })
     }
-  }, [scene, retryNonce])
+  }, [adoptGeometry, buildSharedGeometry, releasePartGeometry, scene, retryNonce])
 
   const retryOcct = useCallback(() => {
     resetOcct()

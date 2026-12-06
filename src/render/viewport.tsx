@@ -59,6 +59,22 @@ const SUGGESTION_OUTLINE_COLOR = 0xf472b6
 const DEFAULT_NEAR_PLANE = 0.1
 const DEFAULT_FAR_PLANE = 10000
 
+// DEV-only hook read by scripts/benchmark-platform.mjs. It reports the last 300 frames and
+// pointer-move raycasts; production builds never install it.
+interface ViewportProfile {
+  sample: () => {
+    drawCalls: number
+    triangles: number
+    meshes: number
+    edgeLines: number
+    frameIntervals: number[]
+    frameCpu: number[]
+    rayMs: number[]
+  }
+  reset: () => void
+  recordRay: (ms: number) => void
+}
+
 const snapMat = (color: number) =>
   new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, linewidth: 1 })
 
@@ -331,16 +347,51 @@ export function Viewport({
     ghostMeshRef.current = ghostMesh
 
     let stats: Stats | undefined
+    let profile: ViewportProfile | undefined
+    const samples = {
+      frameIntervals: [] as number[],
+      frameCpu: [] as number[],
+      rayMs: [] as number[],
+    }
+    const pushSample = (list: number[], value: number) => {
+      list.push(value)
+      if (list.length > 300) list.shift()
+    }
     if (import.meta.env.DEV) {
       stats = new Stats()
       stats.showPanel(0)
       stats.dom.style.cssText =
         'position:absolute;top:0;left:0;cursor:pointer;opacity:0.9;z-index:20;'
       mount.appendChild(stats.dom)
+      profile = {
+        sample: () => ({
+          drawCalls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          meshes: meshes.current.size,
+          edgeLines: edgeLines.current.size,
+          frameIntervals: [...samples.frameIntervals],
+          frameCpu: [...samples.frameCpu],
+          rayMs: [...samples.rayMs],
+        }),
+        reset: () => {
+          samples.frameIntervals.length = 0
+          samples.frameCpu.length = 0
+          samples.rayMs.length = 0
+        },
+        recordRay: (ms) => pushSample(samples.rayMs, ms),
+      }
+      Object.defineProperty(window, '__zimmuViewportProfile', {
+        configurable: true,
+        value: profile,
+      })
     }
 
+    let lastFrameAt = 0
     let frame = 0
     const animate = () => {
+      const frameStart = profile ? performance.now() : 0
+      if (profile && lastFrameAt > 0) pushSample(samples.frameIntervals, frameStart - lastFrameAt)
+      if (profile) lastFrameAt = frameStart
       stats?.begin()
       controls.update()
       const src = sourceHighlightRef.current
@@ -371,6 +422,7 @@ export function Viewport({
         }
       }
       renderer.render(scene, camera)
+      if (profile) pushSample(samples.frameCpu, performance.now() - frameStart)
       cameraStateRef.current = {
         position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
         target: { x: controls.target.x, y: controls.target.y, z: controls.target.z },
@@ -446,10 +498,12 @@ export function Viewport({
         const nx = ((x - rect.left) / rect.width) * 2 - 1
         const ny = -((y - rect.top) / rect.height) * 2 + 1
         raycaster.current.setFromCamera(new THREE.Vector2(nx, ny), camera)
+        const rayStart = profile ? performance.now() : 0
         const hits = raycaster.current.intersectObjects(
           Array.from(meshes.current.values()).filter((m) => m.visible),
           false,
         )
+        if (profile) profile.recordRay(performance.now() - rayStart)
         if (hits.length > 0) {
           const hit = buildFaceHit(hits[0], meshes.current, partsRef.current)
           onFaceHoverRef.current(hit)
@@ -495,6 +549,9 @@ export function Viewport({
       scene.remove(proxy)
       controls.dispose()
       renderer.dispose()
+      if (profile)
+        delete (window as unknown as { __zimmuViewportProfile?: ViewportProfile })
+          .__zimmuViewportProfile
       if (stats && mount.contains(stats.dom)) mount.removeChild(stats.dom)
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement)
       sceneRef.current = null
