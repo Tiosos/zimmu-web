@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ReleaseList } from './ReleaseList'
 import { makeRelease, reviewAssessment } from '../scene/__fixtures__/release'
 
@@ -20,7 +20,7 @@ it('lists newest first, labels the name self-declared and marks older releases s
   expect(rows[0].textContent).toContain('Revision 2')
   expect(rows[0].textContent).toContain('Latest recorded')
   expect(rows[1].textContent).toContain('Revision 1')
-  expect(rows[1].textContent).toContain('Superseded')
+  expect(rows[1].textContent).toContain('Older recorded')
   expect(rows[0].textContent).toContain('Sam Designer (self-declared, unverified)')
   expect(rows[0].textContent).toContain('bbbbbbbbbbbb')
   expect(screen.getByText(/accidental corruption only/)).toBeTruthy()
@@ -75,4 +75,38 @@ it('offers comparison only for verified releases and passes the chosen snapshot'
   rerender(<ReleaseList releases={[release]} integrity={['ok']} onCompare={onCompare} />)
   fireEvent.click(screen.getByRole('button', { name: 'Compare current design with revision 1' }))
   expect(onCompare).toHaveBeenCalledWith(release)
+})
+
+it('shows workflow status and imports a receipt for that release', async () => {
+  const release = await makeRelease()
+  const receipt = {
+    schemaVersion: 1,
+    kind: 'workflow-handoff-receipt',
+    contractId: `project_test:${release.packetSha256}`,
+    packetSha256: release.packetSha256,
+    status: 'acknowledged',
+    registeredAt: '2026-12-07T01:00:00.000Z',
+    acknowledgedAt: '2026-12-07T02:00:00.000Z',
+  }
+  const onApplyReceipt = vi.fn().mockResolvedValue({ ok: true })
+  render(
+    <ReleaseList
+      releases={[release]}
+      integrity={['ok']}
+      workflowStatuses={['registered']}
+      projectId="project_test"
+      onApplyReceipt={onApplyReceipt}
+    />,
+  )
+  expect(screen.getByText(/Registered by workflow/)).toBeTruthy()
+  const input = screen.getByLabelText('Import workflow receipt for revision 1')
+  fireEvent.change(input, {
+    target: {
+      files: [new File([JSON.stringify(receipt)], 'receipt.json', { type: 'application/json' })],
+    },
+  })
+  await waitFor(() =>
+    expect(onApplyReceipt).toHaveBeenCalledWith({ releaseId: release.id, receipt }),
+  )
+  expect(await screen.findByText('Receipt imported.')).toBeTruthy()
 })

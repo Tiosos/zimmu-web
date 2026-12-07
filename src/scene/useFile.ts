@@ -1,5 +1,5 @@
 import { sceneJson } from './sceneJson'
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import type {
   Part,
   CutDef,
@@ -32,10 +32,15 @@ import {
 } from './fileValidation'
 import { defaultProject, reconcileProject, type ProjectStructure } from './projectStructure'
 import {
+  applyWorkflowReceipt,
+  attachWorkflowContract,
+  isReadable,
   parseReleases,
   recordRelease as recordReleaseEntry,
   releasesForFile,
   verifyReleases,
+  type AttachContractRefusal,
+  type ReceiptRefusal,
   type RecordReleaseInput,
   type RecordReleaseResult,
   type ReleaseEntry,
@@ -74,6 +79,16 @@ export interface UseFileResult {
   releases: ReleaseEntry[]
   releaseIntegrity: ReleaseIntegrity[] | null // null while the hashes are being checked
   recordRelease: (input: RecordReleaseInput) => Promise<RecordReleaseResult>
+  attachHandoff: (input: {
+    releaseId: string
+    contractId: string
+    exportedAt?: Date
+  }) => Promise<{ ok: true } | { ok: false; reason: AttachContractRefusal }>
+  applyReceipt: (input: {
+    releaseId: string
+    receipt: unknown
+    importedAt?: Date
+  }) => Promise<{ ok: true } | { ok: false; reason: ReceiptRefusal }>
   /** Read-only view of the current file; never touches the saved snapshot or the dirty flag. */
   recoverySnapshot: () => { text: string; filename: string }
 }
@@ -572,8 +587,11 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
       live = false
     }
   }, [releases])
-  const releaseIntegrity =
-    releases.length === 0 ? [] : verified?.releases === releases ? verified.result : null
+  const releaseIntegrity = useMemo(
+    () => (releases.length === 0 ? [] : verified?.releases === releases ? verified.result : null),
+    [releases, verified],
+  )
+  const integrityFor = useCallback((index: number) => releaseIntegrity?.[index], [releaseIntegrity])
 
   useEffect(
     () => () => {
@@ -849,6 +867,50 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     [],
   )
 
+  const attachHandoff = useCallback(
+    async (input: {
+      releaseId: string
+      contractId: string
+      exportedAt?: Date
+    }): Promise<{ ok: true } | { ok: false; reason: AttachContractRefusal }> => {
+      const base = releasesRef.current
+      const result = attachWorkflowContract(base, input)
+      if (releasesRef.current !== base) return { ok: false, reason: 'stale' }
+      if (!result.ok) return result
+      releasesRef.current = result.releases
+      setReleases(result.releases)
+      isDirtyRef.current = true
+      setIsDirty(true)
+      return { ok: true }
+    },
+    [],
+  )
+
+  const applyReceipt = useCallback(
+    async (input: {
+      releaseId: string
+      receipt: unknown
+      importedAt?: Date
+    }): Promise<{ ok: true } | { ok: false; reason: ReceiptRefusal }> => {
+      const base = releasesRef.current
+      const index = base.findIndex((entry) => isReadable(entry) && entry.id === input.releaseId)
+      if (index < 0) return { ok: false, reason: 'not-found' }
+      const result = applyWorkflowReceipt(base, {
+        ...input,
+        projectId: projectRef.current.id,
+        integrity: integrityFor(index),
+      })
+      if (releasesRef.current !== base) return { ok: false, reason: 'stale' }
+      if (!result.ok) return result
+      releasesRef.current = result.releases
+      setReleases(result.releases)
+      isDirtyRef.current = true
+      setIsDirty(true)
+      return { ok: true }
+    },
+    [integrityFor],
+  )
+
   const setProject = useCallback((value: ProjectStructure) => {
     value = reconcileProject(value, sceneRef.current, activeItemIdRef.current)
     projectHistoryRef.current = [
@@ -913,6 +975,8 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     releases,
     releaseIntegrity,
     recordRelease,
+    attachHandoff,
+    applyReceipt,
     recoverySnapshot,
   }
 }

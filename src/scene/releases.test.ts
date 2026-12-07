@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyWorkflowReceipt,
+  attachWorkflowContract,
+  deriveWorkflowStatuses,
   MAX_RELEASE_SOURCE_BYTES,
   MAX_RELEASES,
   parseReleases,
@@ -9,6 +12,7 @@ import {
   verifyReleases,
   type RecordReleaseInput,
   type UnreadableRelease,
+  type WorkflowHandoffReceipt,
 } from './releases'
 import {
   makeRelease,
@@ -542,5 +546,191 @@ describe('recordRelease', () => {
     if (!result.ok) throw new Error(result.reason)
     expect(result.release.revision).toBe(1)
     expect(result.releases).toHaveLength(MAX_RELEASES)
+  })
+})
+
+describe('workflow receipts and supersession', () => {
+  const projectId = 'project_test'
+  const receiptFor = (
+    release: Awaited<ReturnType<typeof makeRelease>>,
+    status: WorkflowHandoffReceipt['status'],
+    registeredAt: string,
+    acknowledgedAt?: string,
+  ): WorkflowHandoffReceipt => ({
+    schemaVersion: 1,
+    kind: 'workflow-handoff-receipt',
+    contractId: `${projectId}:${release.packetSha256}`,
+    packetSha256: release.packetSha256,
+    status,
+    registeredAt,
+    ...(acknowledgedAt === undefined ? {} : { acknowledgedAt }),
+  })
+
+  const attach = async (release: Awaited<ReturnType<typeof makeRelease>>) => {
+    const result = attachWorkflowContract([release], {
+      releaseId: release.id,
+      contractId: `${projectId}:${release.packetSha256}`,
+      exportedAt: new Date('2026-12-07T00:00:00.000Z'),
+    })
+    if (!result.ok) throw new Error(result.reason)
+    return result.releases
+  }
+
+  it('round-trips a handoff with receipts and keeps a malformed one unreadable', async () => {
+    const release = await makeRelease()
+    const attached = await attach(release)
+    const withReceipt = applyWorkflowReceipt(attached, {
+      releaseId: release.id,
+      projectId,
+      receipt: receiptFor(
+        release,
+        'acknowledged',
+        '2026-12-07T01:00:00.000Z',
+        '2026-12-07T02:00:00.000Z',
+      ),
+      integrity: 'ok',
+    })
+    if (!withReceipt.ok) throw new Error(withReceipt.reason)
+    expect(parseReleases(roundTrip(withReceipt.releases))).toEqual(withReceipt.releases)
+
+    const broken = roundTrip(attached) as Array<{ handoff: { receipts: unknown[] } }>
+    broken[0].handoff.receipts = [{ status: 'current' }]
+    expect(parseReleases(broken)[0]).toMatchObject({ unreadable: true })
+  })
+
+  it('derives current from acknowledgement time, not file-local revision', async () => {
+    const older = await makeRelease({ id: 'r1', revision: 1, packetSha256: 'a'.repeat(64) })
+    const newer = await makeRelease({ id: 'r2', revision: 2, packetSha256: 'b'.repeat(64) })
+    const base = [...(await attach(older)), ...(await attach(newer))]
+    const apply = async (
+      entries: Awaited<ReturnType<typeof attach>>,
+      release: Awaited<ReturnType<typeof makeRelease>>,
+      time: string,
+    ) => {
+      const result = applyWorkflowReceipt(entries, {
+        releaseId: release.id,
+        projectId,
+        receipt: receiptFor(release, 'acknowledged', time, time),
+        integrity: 'ok',
+      })
+      if (!result.ok) throw new Error(result.reason)
+      return result.releases
+    }
+
+    // Lower revision acknowledged later wins.
+    const lowerWins = await apply(
+      await apply(base, newer, '2026-12-07T02:00:00.000Z'),
+      older,
+      '2026-12-07T04:00:00.000Z',
+    )
+    expect(deriveWorkflowStatuses(lowerWins, ['ok', 'ok'])).toEqual(['current', 'superseded'])
+
+    // Higher revision acknowledged later wins too: the rule is receipt time, not revision.
+    const higherWins = await apply(
+      await apply(base, older, '2026-12-07T02:00:00.000Z'),
+      newer,
+      '2026-12-07T04:00:00.000Z',
+    )
+    expect(deriveWorkflowStatuses(higherWins, ['ok', 'ok'])).toEqual(['superseded', 'current'])
+  })
+
+  it('keeps registered and rejected receipts as candidates', async () => {
+    const release = await makeRelease()
+    let entries = await attach(release)
+    const registered = applyWorkflowReceipt(entries, {
+      releaseId: release.id,
+      projectId,
+      receipt: receiptFor(release, 'registered', '2026-12-07T01:00:00.000Z'),
+      integrity: 'ok',
+    })
+    if (!registered.ok) throw new Error(registered.reason)
+    entries = registered.releases
+    expect(deriveWorkflowStatuses(entries, ['ok'])).toEqual(['registered'])
+    const rejected = applyWorkflowReceipt(entries, {
+      releaseId: release.id,
+      projectId,
+      receipt: receiptFor(release, 'rejected', '2026-12-07T02:00:00.000Z'),
+      integrity: 'ok',
+    })
+    if (!rejected.ok) throw new Error(rejected.reason)
+    expect(deriveWorkflowStatuses(rejected.releases, ['ok'])).toEqual(['rejected'])
+  })
+
+  it('is idempotent for duplicate receipts and older acknowledgements, and refuses mismatches', async () => {
+    const release = await makeRelease()
+    let entries = await attach(release)
+    const ack = receiptFor(
+      release,
+      'acknowledged',
+      '2026-12-07T01:00:00.000Z',
+      '2026-12-07T03:00:00.000Z',
+    )
+    const input = {
+      releaseId: release.id,
+      projectId,
+      receipt: ack,
+      integrity: 'ok' as const,
+    }
+    const first = applyWorkflowReceipt(entries, input)
+    if (!first.ok) throw new Error(first.reason)
+    entries = first.releases
+    expect(applyWorkflowReceipt(entries, input)).toEqual({ ok: true, releases: entries })
+    const older = applyWorkflowReceipt(entries, {
+      ...input,
+      receipt: receiptFor(
+        release,
+        'acknowledged',
+        '2026-12-07T00:00:00.000Z',
+        '2026-12-07T02:00:00.000Z',
+      ),
+    })
+    expect(older).toEqual({ ok: true, releases: entries })
+
+    expect(
+      applyWorkflowReceipt(entries, {
+        ...input,
+        receipt: { ...ack, packetSha256: 'c'.repeat(64) },
+      }),
+    ).toEqual({ ok: false, reason: 'mismatch' })
+    expect(applyWorkflowReceipt([release], input)).toEqual({ ok: false, reason: 'no-contract' })
+    expect(applyWorkflowReceipt(entries, { ...input, receipt: { status: 'current' } })).toEqual({
+      ok: false,
+      reason: 'invalid-receipt',
+    })
+    expect(applyWorkflowReceipt(entries, { ...input, integrity: 'corrupted' })).toEqual({
+      ok: false,
+      reason: 'corrupted-snapshot',
+    })
+  })
+
+  it('never marks a corrupted snapshot current', async () => {
+    const release = await makeRelease()
+    let entries = await attach(release)
+    const result = applyWorkflowReceipt(entries, {
+      releaseId: release.id,
+      projectId,
+      receipt: receiptFor(
+        release,
+        'acknowledged',
+        '2026-12-07T01:00:00.000Z',
+        '2026-12-07T02:00:00.000Z',
+      ),
+      integrity: 'ok',
+    })
+    if (!result.ok) throw new Error(result.reason)
+    entries = result.releases
+    expect(deriveWorkflowStatuses(entries, ['corrupted'])).toEqual(['candidate'])
+    expect(deriveWorkflowStatuses(entries, null)).toEqual(['candidate'])
+  })
+
+  it('refuses to overwrite a release with a different contractId', async () => {
+    const release = await makeRelease()
+    const attached = await attach(release)
+    expect(
+      attachWorkflowContract(attached, {
+        releaseId: release.id,
+        contractId: 'other:' + release.packetSha256,
+      }),
+    ).toEqual({ ok: false, reason: 'conflict' })
   })
 })

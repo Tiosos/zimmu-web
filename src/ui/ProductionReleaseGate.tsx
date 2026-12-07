@@ -10,6 +10,7 @@ import {
   sha256Hex,
   type ProductionRelease,
   type ReleaseEntry,
+  type AttachContractRefusal,
   type RecordRefusal,
   type RecordReleaseInput,
   type RecordReleaseResult,
@@ -28,12 +29,23 @@ export interface ReleaseHandoffConfig {
   releases: readonly ReleaseEntry[]
   fileFormatVersion: number
   appVersion: string
+  onAttachHandoff?: (input: {
+    releaseId: string
+    contractId: string
+    exportedAt?: Date
+  }) => Promise<{ ok: true } | { ok: false; reason: AttachContractRefusal }>
 }
 
 export interface ReleaseRecording {
   captureSource: () => string
   onRecord: (input: RecordReleaseInput) => Promise<RecordReleaseResult>
   handoff?: ReleaseHandoffConfig
+}
+
+const ATTACH_REFUSAL_TEXT: Record<AttachContractRefusal, string> = {
+  'not-found': 'The recorded release is no longer in this file.',
+  conflict: 'This release already has a different handoff contract.',
+  stale: 'The release list changed. Try again.',
 }
 
 const HANDOFF_REFUSAL_TEXT: Record<HandoffRefusal, string> = {
@@ -226,6 +238,17 @@ export function ProductionReleaseGate({
       if (!result.ok) {
         setHandoffMessage(HANDOFF_REFUSAL_TEXT[result.reason])
         return
+      }
+      if (config.onAttachHandoff) {
+        const attached = await config.onAttachHandoff({
+          releaseId: handoffRelease.id,
+          contractId: result.contract.contractId,
+          exportedAt: new Date(),
+        })
+        if (!attached.ok) {
+          setHandoffMessage(ATTACH_REFUSAL_TEXT[attached.reason])
+          return
+        }
       }
       let name = 'project'
       try {

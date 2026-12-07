@@ -4,7 +4,13 @@ import { Button } from '@/components/ui/button'
 import { downloadBlob } from './download'
 import { ProductionReleaseGate, type ReleaseRecording } from './ProductionReleaseGate'
 import { ReleaseList } from './ReleaseList'
-import type { ProductionRelease, ReleaseEntry, ReleaseIntegrity } from '../scene/releases'
+import type {
+  ProductionRelease,
+  ReceiptRefusal,
+  ReleaseEntry,
+  ReleaseIntegrity,
+  WorkflowStatus,
+} from '../scene/releases'
 import {
   MAX_PACKET_BYTES,
   verifyProductionPacket,
@@ -14,6 +20,12 @@ import {
 export interface VerifierRecording extends ReleaseRecording {
   releases: readonly ReleaseEntry[]
   integrity: readonly ReleaseIntegrity[] | null
+  workflowStatuses?: readonly WorkflowStatus[]
+  projectId?: string
+  onApplyReceipt?: (input: {
+    releaseId: string
+    receipt: unknown
+  }) => Promise<{ ok: true } | { ok: false; reason: ReceiptRefusal }>
   onCompare?: (release: ProductionRelease) => void
 }
 
@@ -86,6 +98,9 @@ export function ProductionPacketVerifier({
         <ReleaseList
           releases={recording.releases}
           integrity={recording.integrity}
+          workflowStatuses={recording.workflowStatuses}
+          projectId={recording.projectId}
+          onApplyReceipt={recording.onApplyReceipt}
           onCompare={recording.onCompare}
         />
       )}
