@@ -305,6 +305,7 @@ it('exports a handoff contract for a recorded release', async () => {
     contract: { contractId: 'project_1:abc', status: 'candidate' } as never,
   })
   const downloaded = vi.spyOn(download, 'downloadBlob').mockImplementation(() => undefined)
+  const onAttachHandoff = vi.fn().mockResolvedValue({ ok: true })
   const recordedRelease = {
     id: 'rel_1',
     revision: 1,
@@ -316,6 +317,7 @@ it('exports a handoff contract for a recorded release', async () => {
       releases: [],
       fileFormatVersion: 43,
       appVersion: '0.0.0',
+      onAttachHandoff,
     },
     outcome: { ok: true, releases: [], release: recordedRelease },
   })
@@ -338,6 +340,9 @@ it('exports a handoff contract for a recorded release', async () => {
     expect.any(String),
     expect.stringContaining('handoff-r1.json'),
     'application/json',
+  )
+  expect(onAttachHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({ releaseId: 'rel_1', contractId: 'project_1:abc' }),
   )
 })
 

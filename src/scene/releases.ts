@@ -1,10 +1,20 @@
 import type { ProductionReleaseRecord } from '../ui/productionReleaseAssessment'
+import { validateHandoffReceipt, type WorkflowHandoffReceipt } from './workflowReceipt'
+
+export type { WorkflowHandoffReceipt } from './workflowReceipt'
 
 export const MAX_RELEASE_SOURCE_BYTES = 16 * 1024 * 1024
 export const MAX_RELEASED_BY_LENGTH = 100
 export const MAX_RELEASES = 25 // each entry holds a whole scene; the file must not grow without bound
 
 const HEX64 = /^[a-f0-9]{64}$/
+
+export interface WorkflowReleaseHandoff {
+  contractId: string // `${project.id}:${packetSha256}` at export time
+  exportedAt: string
+  receipts: WorkflowHandoffReceipt[]
+  importedAt?: string
+}
 
 export interface ProductionRelease {
   id: string
@@ -21,6 +31,9 @@ export interface ProductionRelease {
   // The exact text the packet manifest's sourceSha256 covers. A string, never an object: saving
   // rounds floats to 6 dp, which would change the hash.
   source: string
+  // Optional so older files load unchanged. Unknown fields inside a release survive older builds
+  // through readRelease's object spread, which is why receipts live here and not at file top level.
+  handoff?: WorkflowReleaseHandoff
 }
 
 export interface UnreadableRelease {
@@ -51,6 +64,33 @@ const isNullOrHex = (value: unknown): boolean =>
 
 const openReviewItems = (assessment: ProductionReleaseRecord): number =>
   assessment.findings.filter((finding) => finding.category === 'review-required').length
+
+function readHandoff(
+  value: unknown,
+  packetSha256: string,
+): WorkflowReleaseHandoff | undefined | null {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const { contractId, exportedAt, receipts, importedAt } = value
+  if (typeof contractId !== 'string' || !contractId.endsWith(`:${packetSha256}`)) return null
+  if (typeof exportedAt !== 'string' || !Number.isFinite(Date.parse(exportedAt))) return null
+  if (!Array.isArray(receipts)) return null
+  let parsed: WorkflowHandoffReceipt[]
+  try {
+    parsed = receipts.map((receipt) => validateHandoffReceipt(receipt))
+  } catch {
+    return null
+  }
+  if (parsed.some((receipt) => receipt.packetSha256 !== packetSha256)) return null
+  if (
+    importedAt !== undefined &&
+    (typeof importedAt !== 'string' || !Number.isFinite(Date.parse(importedAt)))
+  )
+    return null
+  const handoff: WorkflowReleaseHandoff = { contractId, exportedAt, receipts: parsed }
+  if (importedAt !== undefined) handoff.importedAt = importedAt as string
+  return handoff
+}
 
 function readRelease(value: unknown): ProductionRelease | null {
   if (!isRecord(value)) return null
@@ -110,6 +150,8 @@ function readRelease(value: unknown): ProductionRelease | null {
   // Chars never exceed bytes, so this never rejects a source the recorder accepted. JSON validity
   // is not checked: a matching sourceSha256 (verifyReleases) is what ties it to what was captured.
   if (source.length > MAX_RELEASE_SOURCE_BYTES) return null
+  const handoff = readHandoff(value.handoff, packetSha256 as string)
+  if (handoff === null) return null
   // Spread first so a field a newer build added survives a save-as-copy; the validated fields win.
   return {
     ...(value as object),
@@ -122,6 +164,7 @@ function readRelease(value: unknown): ProductionRelease | null {
     sourceSha256,
     assessment: record,
     source,
+    ...(handoff === undefined ? {} : { handoff }),
   }
 }
 
@@ -234,4 +277,172 @@ export async function recordRelease(
       assessment.status === 'review-required' ? openReviewItems(assessment) : 0,
   }
   return { ok: true, releases: [...existing, release], release }
+}
+
+export type WorkflowStatus = 'candidate' | 'registered' | 'current' | 'superseded' | 'rejected'
+
+const receiptTime = (receipt: WorkflowHandoffReceipt): string =>
+  receipt.status === 'acknowledged'
+    ? (receipt.acknowledgedAt ?? receipt.registeredAt)
+    : receipt.registeredAt
+
+const receiptMatches = (release: ProductionRelease, receipt: WorkflowHandoffReceipt): boolean =>
+  release.handoff?.contractId === receipt.contractId &&
+  release.packetSha256 === receipt.packetSha256
+
+// The result is aligned with `releases`; an unreadable or corrupted entry is never current.
+export function deriveWorkflowStatuses(
+  releases: readonly ReleaseEntry[],
+  integrity: readonly ReleaseIntegrity[] | null,
+): WorkflowStatus[] {
+  const entries = releases.map((entry, index) => ({
+    entry,
+    integrity: integrity?.[index],
+    index,
+  }))
+  const acknowledged = entries.filter(
+    ({ entry, integrity: state }) =>
+      integrity !== null &&
+      state === 'ok' &&
+      isReadable(entry) &&
+      entry.handoff !== undefined &&
+      entry.handoff.receipts.some(
+        (receipt) => receipt.status === 'acknowledged' && receiptMatches(entry, receipt),
+      ),
+  )
+  const current = acknowledged.reduce<(typeof acknowledged)[number] | undefined>((best, item) => {
+    if (best === undefined) return item
+    const entry = item.entry as ProductionRelease
+    const incumbent = best.entry as ProductionRelease
+    const itemTime = entry
+      .handoff!.receipts.filter(
+        (receipt) => receipt.status === 'acknowledged' && receiptMatches(entry, receipt),
+      )
+      .map(receiptTime)
+      .sort()
+      .at(-1)!
+    const bestTime = incumbent
+      .handoff!.receipts.filter(
+        (receipt) => receipt.status === 'acknowledged' && receiptMatches(incumbent, receipt),
+      )
+      .map(receiptTime)
+      .sort()
+      .at(-1)!
+    if (itemTime !== bestTime) return itemTime > bestTime ? item : best
+    return entry.revision > incumbent.revision ? item : best
+  }, undefined)
+
+  return releases.map((entry, index) => {
+    if (
+      integrity === null ||
+      integrity[index] !== 'ok' ||
+      !isReadable(entry) ||
+      entry.handoff === undefined
+    )
+      return 'candidate'
+    const receipts = entry.handoff.receipts.filter((receipt) => receiptMatches(entry, receipt))
+    if (receipts.some((receipt) => receipt.status === 'acknowledged'))
+      return current?.entry === entry ? 'current' : 'superseded'
+    const latest = [...receipts].sort((a, b) => receiptTime(b).localeCompare(receiptTime(a)))[0]
+    if (latest?.status === 'registered') return 'registered'
+    if (latest?.status === 'rejected') return 'rejected'
+    return 'candidate'
+  })
+}
+
+export type AttachContractRefusal = 'not-found' | 'conflict' | 'stale'
+export type AttachContractResult =
+  | { ok: true; releases: ReleaseEntry[] }
+  | { ok: false; reason: AttachContractRefusal }
+
+export function attachWorkflowContract(
+  entries: readonly ReleaseEntry[],
+  input: { releaseId: string; contractId: string; exportedAt?: Date },
+): AttachContractResult {
+  const target = entries.find((entry) => isReadable(entry) && entry.id === input.releaseId)
+  if (target === undefined || !isReadable(target)) return { ok: false, reason: 'not-found' }
+  if (target.handoff !== undefined && target.handoff.contractId !== input.contractId)
+    return { ok: false, reason: 'conflict' }
+  const handoff: WorkflowReleaseHandoff = {
+    contractId: input.contractId,
+    exportedAt: new Date(input.exportedAt ?? new Date()).toISOString(),
+    receipts: target.handoff?.receipts ?? [],
+    ...(target.handoff?.importedAt === undefined ? {} : { importedAt: target.handoff.importedAt }),
+  }
+  return {
+    ok: true,
+    releases: entries.map((entry) => (entry === target ? { ...target, handoff } : entry)),
+  }
+}
+
+export type ReceiptRefusal =
+  | 'not-found'
+  | 'invalid-receipt'
+  | 'no-contract'
+  | 'mismatch'
+  | 'corrupted-snapshot'
+  | 'release-limit'
+  | 'stale'
+export type ApplyReceiptResult =
+  | { ok: true; releases: ReleaseEntry[] }
+  | { ok: false; reason: ReceiptRefusal }
+
+export function applyWorkflowReceipt(
+  entries: readonly ReleaseEntry[],
+  input: {
+    releaseId: string
+    projectId: string
+    receipt: unknown
+    integrity?: ReleaseIntegrity
+    importedAt?: Date
+  },
+): ApplyReceiptResult {
+  const target = entries.find((entry) => isReadable(entry) && entry.id === input.releaseId)
+  if (target === undefined || !isReadable(target)) return { ok: false, reason: 'not-found' }
+  if (input.integrity !== undefined && input.integrity !== 'ok')
+    return { ok: false, reason: 'corrupted-snapshot' }
+  let receipt: WorkflowHandoffReceipt
+  try {
+    receipt = validateHandoffReceipt(input.receipt)
+  } catch {
+    return { ok: false, reason: 'invalid-receipt' }
+  }
+  if (target.handoff === undefined) return { ok: false, reason: 'no-contract' }
+  const expectedContract = `${input.projectId}:${target.packetSha256}`
+  if (
+    target.handoff.contractId !== expectedContract ||
+    receipt.contractId !== target.handoff.contractId ||
+    receipt.packetSha256 !== target.packetSha256
+  )
+    return { ok: false, reason: 'mismatch' }
+
+  const duplicates = target.handoff.receipts.some(
+    (stored) =>
+      stored.contractId === receipt.contractId &&
+      stored.packetSha256 === receipt.packetSha256 &&
+      stored.status === receipt.status &&
+      stored.registeredAt === receipt.registeredAt,
+  )
+  if (duplicates) return { ok: true, releases: [...entries] }
+  if (receipt.status === 'acknowledged') {
+    const latest = target.handoff.receipts
+      .filter((stored) => stored.status === 'acknowledged')
+      .map(receiptTime)
+      .sort()
+      .at(-1)
+    if (latest !== undefined && latest > receiptTime(receipt))
+      return { ok: true, releases: [...entries] }
+  }
+  const receipts = [...target.handoff.receipts, receipt]
+    .sort((a, b) => receiptTime(a).localeCompare(receiptTime(b)))
+    .slice(-100)
+  const handoff: WorkflowReleaseHandoff = {
+    ...target.handoff,
+    receipts,
+    importedAt: new Date(input.importedAt ?? new Date()).toISOString(),
+  }
+  return {
+    ok: true,
+    releases: entries.map((entry) => (entry === target ? { ...target, handoff } : entry)),
+  }
 }

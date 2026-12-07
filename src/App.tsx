@@ -21,7 +21,7 @@ import { ViewportModesNav, ViewportModesOverlay, ViewportModesPanel } from './ui
 import { MODES } from './ui/viewportModeData'
 import { ManufacturingWorkspace } from './ui/ManufacturingWorkspace'
 import { ReleaseStatus } from './ui/ReleaseStatus'
-import { isReadable, type ProductionRelease } from './scene/releases'
+import { deriveWorkflowStatuses, isReadable, type ProductionRelease } from './scene/releases'
 import { PlanView } from './ui/PlanView'
 import { anchorForDrop } from './scene/dragAnchor'
 import { turnedInPlace } from './scene/turnCabinet'
@@ -450,6 +450,8 @@ function App() {
     releases,
     releaseIntegrity,
     recordRelease,
+    attachHandoff,
+    applyReceipt,
     recoverySnapshot,
   } = useFile({
     scene,
@@ -798,6 +800,11 @@ function App() {
       materialLibrary: library,
     }),
     [scene, projectName, hardwareLibrary, library],
+  )
+
+  const workflowStatuses = useMemo(
+    () => deriveWorkflowStatuses(releases, releaseIntegrity),
+    [releases, releaseIntegrity],
   )
 
   const handleExportPacket = useCallback(() => {
@@ -1499,9 +1506,13 @@ function App() {
                       releases,
                       fileFormatVersion: FILE_FORMAT_VERSION,
                       appVersion: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
+                      onAttachHandoff: attachHandoff,
                     },
                     releases,
                     integrity: releaseIntegrity,
+                    workflowStatuses,
+                    projectId: project.id,
+                    onApplyReceipt: applyReceipt,
                     onCompare: (release) => {
                       setPacketVerificationOpen(false)
                       setComparisonRelease(release)

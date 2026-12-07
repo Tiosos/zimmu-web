@@ -2,9 +2,15 @@ import type { ProjectStructure } from './projectStructure'
 import { isReadable, sha256Bytes, sha256Hex, type ProductionRelease } from './releases'
 import type { ProductionReleaseRecord } from '../ui/productionReleaseAssessment'
 import { inspectProductionPacket } from '../ui/verifyProductionPacket'
+import {
+  HANDOFF_RECEIPT_SCHEMA_VERSION,
+  validateHandoffReceipt,
+  type WorkflowHandoffReceipt,
+} from './workflowReceipt'
 
 export const HANDOFF_SCHEMA_VERSION = 1 as const
-export const HANDOFF_RECEIPT_SCHEMA_VERSION = 1 as const
+export { validateHandoffReceipt }
+export type HandoffReceipt = WorkflowHandoffReceipt
 const HEX64 = /^[a-f0-9]{64}$/
 const CUTLIST = /^\d{6}$/
 
@@ -64,19 +70,6 @@ export interface HandoffContract {
     acceptedStatuses: Array<'registered' | 'acknowledged' | 'rejected'>
     rule: 'current-only-on-matching-acknowledged-receipt'
   }
-}
-
-export interface HandoffReceipt {
-  schemaVersion: 1
-  kind: 'workflow-handoff-receipt'
-  contractId: string
-  packetSha256: string
-  status: 'registered' | 'acknowledged' | 'rejected'
-  workflowReleaseId?: string
-  registeredAt: string
-  acknowledgedAt?: string
-  acknowledgedBy?: string
-  failure?: { code: string; message: string }
 }
 
 export type HandoffRefusal =
@@ -362,36 +355,3 @@ export async function validateHandoffContract(value: unknown): Promise<HandoffCo
 
 const nullableString = (value: unknown, path: string): string | null =>
   value === null ? null : stringAt(value, path)
-
-/** Structural check for a workflow receipt. Authenticity requires transport/signature work later. */
-export function validateHandoffReceipt(value: unknown): HandoffReceipt {
-  const root = recordAt(value, 'receipt')
-  if (root.schemaVersion !== HANDOFF_RECEIPT_SCHEMA_VERSION)
-    invalid('receipt.schemaVersion', 'must be 1')
-  if (root.kind !== 'workflow-handoff-receipt') invalid('receipt.kind', 'has an unsupported value')
-  const status = root.status as HandoffReceipt['status']
-  if (status !== 'registered' && status !== 'acknowledged' && status !== 'rejected')
-    invalid('receipt.status', 'has an unsupported value')
-  const receipt: HandoffReceipt = {
-    schemaVersion: HANDOFF_RECEIPT_SCHEMA_VERSION,
-    kind: 'workflow-handoff-receipt',
-    contractId: stringAt(root.contractId, 'receipt.contractId'),
-    packetSha256: hexAt(root.packetSha256, 'receipt.packetSha256'),
-    status,
-    registeredAt: stringAt(root.registeredAt, 'receipt.registeredAt'),
-  }
-  if (root.workflowReleaseId !== undefined)
-    receipt.workflowReleaseId = stringAt(root.workflowReleaseId, 'receipt.workflowReleaseId')
-  if (root.acknowledgedAt !== undefined)
-    receipt.acknowledgedAt = stringAt(root.acknowledgedAt, 'receipt.acknowledgedAt')
-  if (root.acknowledgedBy !== undefined)
-    receipt.acknowledgedBy = stringAt(root.acknowledgedBy, 'receipt.acknowledgedBy')
-  if (root.failure !== undefined) {
-    const failure = recordAt(root.failure, 'receipt.failure')
-    receipt.failure = {
-      code: stringAt(failure.code, 'receipt.failure.code'),
-      message: stringAt(failure.message, 'receipt.failure.message'),
-    }
-  }
-  return receipt
-}
