@@ -452,6 +452,7 @@ function App() {
     recordRelease,
     attachHandoff,
     applyReceipt,
+    applyWithdrawal,
     recoverySnapshot,
   } = useFile({
     scene,
@@ -1513,6 +1514,7 @@ function App() {
                     workflowStatuses,
                     projectId: project.id,
                     onApplyReceipt: applyReceipt,
+                    onApplyWithdrawal: applyWithdrawal,
                     onCompare: (release) => {
                       setPacketVerificationOpen(false)
                       setComparisonRelease(release)

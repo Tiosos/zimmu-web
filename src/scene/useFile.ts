@@ -33,6 +33,7 @@ import {
 import { defaultProject, reconcileProject, type ProjectStructure } from './projectStructure'
 import {
   applyWorkflowReceipt,
+  applyWorkflowWithdrawal,
   attachWorkflowContract,
   isReadable,
   parseReleases,
@@ -41,6 +42,7 @@ import {
   verifyReleases,
   type AttachContractRefusal,
   type ReceiptRefusal,
+  type WithdrawalRefusal,
   type RecordReleaseInput,
   type RecordReleaseResult,
   type ReleaseEntry,
@@ -89,6 +91,11 @@ export interface UseFileResult {
     receipt: unknown
     importedAt?: Date
   }) => Promise<{ ok: true } | { ok: false; reason: ReceiptRefusal }>
+  applyWithdrawal: (input: {
+    releaseId: string
+    withdrawal: unknown
+    importedAt?: Date
+  }) => Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }>
   /** Read-only view of the current file; never touches the saved snapshot or the dirty flag. */
   recoverySnapshot: () => { text: string; filename: string }
 }
@@ -911,6 +918,31 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     [integrityFor],
   )
 
+  const applyWithdrawal = useCallback(
+    async (input: {
+      releaseId: string
+      withdrawal: unknown
+      importedAt?: Date
+    }): Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }> => {
+      const base = releasesRef.current
+      const index = base.findIndex((entry) => isReadable(entry) && entry.id === input.releaseId)
+      if (index < 0) return { ok: false, reason: 'not-found' }
+      const result = applyWorkflowWithdrawal(base, {
+        ...input,
+        projectId: projectRef.current.id,
+        integrity: integrityFor(index),
+      })
+      if (releasesRef.current !== base) return { ok: false, reason: 'stale' }
+      if (!result.ok) return result
+      releasesRef.current = result.releases
+      setReleases(result.releases)
+      isDirtyRef.current = true
+      setIsDirty(true)
+      return { ok: true }
+    },
+    [integrityFor],
+  )
+
   const setProject = useCallback((value: ProjectStructure) => {
     value = reconcileProject(value, sceneRef.current, activeItemIdRef.current)
     projectHistoryRef.current = [
@@ -977,6 +1009,7 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     recordRelease,
     attachHandoff,
     applyReceipt,
+    applyWithdrawal,
     recoverySnapshot,
   }
 }
