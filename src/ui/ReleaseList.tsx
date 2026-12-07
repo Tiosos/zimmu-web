@@ -7,6 +7,7 @@ import {
   type ReleaseEntry,
   type ReleaseIntegrity,
   type WorkflowStatus,
+  type WithdrawalRefusal,
 } from '../scene/releases'
 
 const INTEGRITY_TEXT: Record<ReleaseIntegrity, string> = {
@@ -21,6 +22,16 @@ const WORKFLOW_TEXT: Record<WorkflowStatus, string> = {
   current: 'Current per workflow receipt',
   superseded: 'Superseded by a newer acknowledged receipt',
   rejected: 'Registration rejected — retry available',
+  withdrawn: 'Withdrawn by workflow — snapshot retained',
+}
+
+const WITHDRAWAL_REFUSAL_TEXT: Record<WithdrawalRefusal, string> = {
+  'not-found': 'The release is no longer in this file.',
+  'invalid-withdrawal': 'The selected file is not a valid workflow withdrawal.',
+  'no-contract': 'Export a handoff contract for this release before importing a withdrawal.',
+  mismatch: 'This withdrawal refers to a different contract or packet.',
+  'corrupted-snapshot': 'The frozen snapshot failed its integrity check.',
+  stale: 'The release list changed. Try again.',
 }
 
 const RECEIPT_REFUSAL_TEXT: Record<ReceiptRefusal, string> = {
@@ -39,6 +50,7 @@ export function ReleaseList({
   workflowStatuses,
   projectId,
   onApplyReceipt,
+  onApplyWithdrawal,
   onCompare,
 }: {
   releases: readonly ReleaseEntry[]
@@ -49,6 +61,10 @@ export function ReleaseList({
     releaseId: string
     receipt: unknown
   }) => Promise<{ ok: true } | { ok: false; reason: ReceiptRefusal }>
+  onApplyWithdrawal?: (input: {
+    releaseId: string
+    withdrawal: unknown
+  }) => Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }>
   onCompare?: (release: ProductionRelease) => void
 }) {
   const [receiptMessages, setReceiptMessages] = useState<Record<string, string>>({})
@@ -76,6 +92,24 @@ export function ReleaseList({
       setReceiptMessages((prev) => ({
         ...prev,
         [release.id]: RECEIPT_REFUSAL_TEXT['invalid-receipt'],
+      }))
+    }
+  }
+  const importWithdrawal = async (release: ProductionRelease, file: File | undefined) => {
+    if (!onApplyWithdrawal || !file) return
+    const key = `${release.id}:withdrawal`
+    setReceiptMessages((prev) => ({ ...prev, [key]: '' }))
+    try {
+      const withdrawal = JSON.parse(await file.text()) as unknown
+      const result = await onApplyWithdrawal({ releaseId: release.id, withdrawal })
+      setReceiptMessages((prev) => ({
+        ...prev,
+        [key]: result.ok ? 'Withdrawal imported.' : WITHDRAWAL_REFUSAL_TEXT[result.reason],
+      }))
+    } catch {
+      setReceiptMessages((prev) => ({
+        ...prev,
+        [key]: WITHDRAWAL_REFUSAL_TEXT['invalid-withdrawal'],
       }))
     }
   }
@@ -129,6 +163,20 @@ export function ReleaseList({
                   </label>
                 )}
                 {receiptMessages[entry.id] && <p role="status">{receiptMessages[entry.id]}</p>}
+                {onApplyWithdrawal && (
+                  <label className="block">
+                    Import workflow withdrawal for revision {entry.revision}{' '}
+                    <input
+                      type="file"
+                      accept=".json"
+                      aria-label={`Import workflow withdrawal for revision ${entry.revision}`}
+                      onChange={(event) => void importWithdrawal(entry, event.target.files?.[0])}
+                    />
+                  </label>
+                )}
+                {receiptMessages[`${entry.id}:withdrawal`] && (
+                  <p role="status">{receiptMessages[`${entry.id}:withdrawal`]}</p>
+                )}
                 <p>Snapshot {Math.max(1, Math.round(entry.source.length / 1024))} KiB</p>
               </>
             ) : null}

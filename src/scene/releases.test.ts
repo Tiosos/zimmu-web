@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyWorkflowReceipt,
+  applyWorkflowWithdrawal,
   attachWorkflowContract,
   deriveWorkflowStatuses,
+  isReadable,
   MAX_RELEASE_SOURCE_BYTES,
   MAX_RELEASES,
   parseReleases,
@@ -13,6 +15,7 @@ import {
   type RecordReleaseInput,
   type UnreadableRelease,
   type WorkflowHandoffReceipt,
+  type WorkflowHandoffWithdrawal,
 } from './releases'
 import {
   makeRelease,
@@ -566,6 +569,18 @@ describe('workflow receipts and supersession', () => {
     ...(acknowledgedAt === undefined ? {} : { acknowledgedAt }),
   })
 
+  const withdrawalFor = (
+    release: Awaited<ReturnType<typeof makeRelease>>,
+    withdrawnAt: string,
+  ): WorkflowHandoffWithdrawal => ({
+    schemaVersion: 1,
+    kind: 'workflow-handoff-withdrawal',
+    contractId: `${projectId}:${release.packetSha256}`,
+    packetSha256: release.packetSha256,
+    withdrawnAt,
+    reason: 'Superseded by workflow correction',
+  })
+
   const attach = async (release: Awaited<ReturnType<typeof makeRelease>>) => {
     const result = attachWorkflowContract([release], {
       releaseId: release.id,
@@ -732,5 +747,133 @@ describe('workflow receipts and supersession', () => {
         contractId: 'other:' + release.packetSha256,
       }),
     ).toEqual({ ok: false, reason: 'conflict' })
+  })
+
+  it('withdraws the current release and falls back to the newest remaining acknowledgement', async () => {
+    const older = await makeRelease({ id: 'r1', revision: 1, packetSha256: 'a'.repeat(64) })
+    const newer = await makeRelease({ id: 'r2', revision: 2, packetSha256: 'b'.repeat(64) })
+    const ack = async (
+      entries: Awaited<ReturnType<typeof attach>>,
+      release: Awaited<ReturnType<typeof makeRelease>>,
+      time: string,
+    ) => {
+      const result = applyWorkflowReceipt(entries, {
+        releaseId: release.id,
+        projectId,
+        receipt: receiptFor(release, 'acknowledged', time, time),
+        integrity: 'ok',
+      })
+      if (!result.ok) throw new Error(result.reason)
+      return result.releases
+    }
+    const base = [...(await attach(older)), ...(await attach(newer))]
+    const entries = await ack(
+      await ack(base, older, '2026-12-07T01:00:00.000Z'),
+      newer,
+      '2026-12-07T02:00:00.000Z',
+    )
+    expect(deriveWorkflowStatuses(entries, ['ok', 'ok'])).toEqual(['superseded', 'current'])
+
+    const withdrawn = applyWorkflowWithdrawal(entries, {
+      releaseId: newer.id,
+      projectId,
+      withdrawal: withdrawalFor(newer, '2026-12-07T03:00:00.000Z'),
+      integrity: 'ok',
+    })
+    if (!withdrawn.ok) throw new Error(withdrawn.reason)
+    expect(deriveWorkflowStatuses(withdrawn.releases, ['ok', 'ok'])).toEqual([
+      'current',
+      'withdrawn',
+    ])
+  })
+
+  it('reactivates a withdrawn release on a later acknowledgement and keeps its withdrawal', async () => {
+    const release = await makeRelease()
+    let entries = await attach(release)
+    const ack = applyWorkflowReceipt(entries, {
+      releaseId: release.id,
+      projectId,
+      receipt: receiptFor(
+        release,
+        'acknowledged',
+        '2026-12-07T01:00:00.000Z',
+        '2026-12-07T01:00:00.000Z',
+      ),
+      integrity: 'ok',
+    })
+    if (!ack.ok) throw new Error(ack.reason)
+    entries = ack.releases
+    const withdrawn = applyWorkflowWithdrawal(entries, {
+      releaseId: release.id,
+      projectId,
+      withdrawal: withdrawalFor(release, '2026-12-07T02:00:00.000Z'),
+      integrity: 'ok',
+    })
+    if (!withdrawn.ok) throw new Error(withdrawn.reason)
+    expect(deriveWorkflowStatuses(withdrawn.releases, ['ok'])).toEqual(['withdrawn'])
+
+    const reactivated = applyWorkflowReceipt(withdrawn.releases, {
+      releaseId: release.id,
+      projectId,
+      receipt: receiptFor(
+        release,
+        'acknowledged',
+        '2026-12-07T03:00:00.000Z',
+        '2026-12-07T04:00:00.000Z',
+      ),
+      integrity: 'ok',
+    })
+    if (!reactivated.ok) throw new Error(reactivated.reason)
+    expect(deriveWorkflowStatuses(reactivated.releases, ['ok'])).toEqual(['current'])
+    const reread = parseReleases(roundTrip(reactivated.releases))
+    if (!reread[0] || !isReadable(reread[0])) throw new Error('release unreadable')
+    expect(reread[0].handoff?.withdrawal?.withdrawnAt).toBe('2026-12-07T02:00:00.000Z')
+  })
+
+  it('keeps withdrawal imports idempotent and refuses bad messages', async () => {
+    const release = await makeRelease()
+    const entries = await attach(release)
+    const input = {
+      releaseId: release.id,
+      projectId,
+      withdrawal: withdrawalFor(release, '2026-12-07T02:00:00.000Z'),
+      integrity: 'ok' as const,
+    }
+    const first = applyWorkflowWithdrawal(entries, input)
+    if (!first.ok) throw new Error(first.reason)
+    expect(applyWorkflowWithdrawal(first.releases, input)).toEqual({
+      ok: true,
+      releases: first.releases,
+    })
+    expect(
+      applyWorkflowWithdrawal(first.releases, {
+        ...input,
+        withdrawal: withdrawalFor(release, '2026-12-07T01:00:00.000Z'),
+      }),
+    ).toEqual({ ok: true, releases: first.releases })
+    expect(
+      applyWorkflowWithdrawal(entries, {
+        ...input,
+        withdrawal: { kind: 'workflow-handoff-withdrawal', status: 'registered' },
+      }),
+    ).toEqual({ ok: false, reason: 'invalid-withdrawal' })
+    expect(
+      applyWorkflowWithdrawal(entries, {
+        ...input,
+        withdrawal: { ...input.withdrawal, packetSha256: 'c'.repeat(64) },
+      }),
+    ).toEqual({ ok: false, reason: 'mismatch' })
+    expect(applyWorkflowWithdrawal([release], input)).toEqual({ ok: false, reason: 'no-contract' })
+    expect(applyWorkflowWithdrawal(entries, { ...input, integrity: 'corrupted' })).toEqual({
+      ok: false,
+      reason: 'corrupted-snapshot',
+    })
+  })
+
+  it('makes only the release with a malformed withdrawal unreadable', async () => {
+    const release = await makeRelease()
+    const broken = roundTrip(await attach(release)) as Array<{ handoff: { withdrawal: unknown } }>
+    broken[0].handoff.withdrawal = { kind: 'workflow-handoff-withdrawal', withdrawnAt: 'today' }
+    expect(parseReleases(broken)[0]).toMatchObject({ unreadable: true })
   })
 })

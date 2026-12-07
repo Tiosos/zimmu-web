@@ -10,6 +10,7 @@ import type {
   ReleaseEntry,
   ReleaseIntegrity,
   WorkflowStatus,
+  WithdrawalRefusal,
 } from '../scene/releases'
 import {
   MAX_PACKET_BYTES,
@@ -26,6 +27,10 @@ export interface VerifierRecording extends ReleaseRecording {
     releaseId: string
     receipt: unknown
   }) => Promise<{ ok: true } | { ok: false; reason: ReceiptRefusal }>
+  onApplyWithdrawal?: (input: {
+    releaseId: string
+    withdrawal: unknown
+  }) => Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }>
   onCompare?: (release: ProductionRelease) => void
 }
 
@@ -101,6 +106,7 @@ export function ProductionPacketVerifier({
           workflowStatuses={recording.workflowStatuses}
           projectId={recording.projectId}
           onApplyReceipt={recording.onApplyReceipt}
+          onApplyWithdrawal={recording.onApplyWithdrawal}
           onCompare={recording.onCompare}
         />
       )}

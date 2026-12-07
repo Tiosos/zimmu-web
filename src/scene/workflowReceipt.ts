@@ -14,6 +14,18 @@ export interface WorkflowHandoffReceipt {
   failure?: { code: string; message: string }
 }
 
+export interface WorkflowHandoffWithdrawal {
+  schemaVersion: 1
+  kind: 'workflow-handoff-withdrawal'
+  contractId: string
+  packetSha256: string
+  withdrawnAt: string
+  withdrawnBy?: string
+  reason?: string
+  workflowReleaseId?: string
+  importedAt?: string
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -35,6 +47,12 @@ const stringAt = (value: unknown, path: string): string => {
 const hexAt = (value: unknown, path: string): string => {
   const text = stringAt(value, path).toLowerCase()
   if (!HEX64.test(text)) return invalid(path, 'must be a 64-character lowercase hex digest')
+  return text
+}
+
+const dateAt = (value: unknown, path: string): string => {
+  const text = stringAt(value, path)
+  if (!Number.isFinite(Date.parse(text))) invalid(path, 'must be a valid date')
   return text
 }
 
@@ -69,4 +87,26 @@ export function validateHandoffReceipt(value: unknown): WorkflowHandoffReceipt {
     }
   }
   return receipt
+}
+
+/** Structural check for a workflow withdrawal. Authenticity requires transport/signature work later. */
+export function validateHandoffWithdrawal(value: unknown): WorkflowHandoffWithdrawal {
+  const root = recordAt(value, 'withdrawal')
+  if (root.schemaVersion !== HANDOFF_RECEIPT_SCHEMA_VERSION)
+    invalid('withdrawal.schemaVersion', 'must be 1')
+  if (root.kind !== 'workflow-handoff-withdrawal')
+    invalid('withdrawal.kind', 'has an unsupported value')
+  const withdrawal: WorkflowHandoffWithdrawal = {
+    schemaVersion: HANDOFF_RECEIPT_SCHEMA_VERSION,
+    kind: 'workflow-handoff-withdrawal',
+    contractId: stringAt(root.contractId, 'withdrawal.contractId'),
+    packetSha256: hexAt(root.packetSha256, 'withdrawal.packetSha256'),
+    withdrawnAt: dateAt(root.withdrawnAt, 'withdrawal.withdrawnAt'),
+  }
+  for (const field of ['withdrawnBy', 'reason', 'workflowReleaseId'] as const) {
+    if (root[field] !== undefined) withdrawal[field] = stringAt(root[field], `withdrawal.${field}`)
+  }
+  if (root.importedAt !== undefined)
+    withdrawal.importedAt = dateAt(root.importedAt, 'withdrawal.importedAt')
+  return withdrawal
 }

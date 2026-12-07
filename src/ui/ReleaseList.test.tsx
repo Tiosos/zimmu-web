@@ -110,3 +110,38 @@ it('shows workflow status and imports a receipt for that release', async () => {
   )
   expect(await screen.findByText('Receipt imported.')).toBeTruthy()
 })
+
+it('shows withdrawn status and imports a workflow withdrawal', async () => {
+  const release = await makeRelease()
+  const withdrawal = {
+    schemaVersion: 1,
+    kind: 'workflow-handoff-withdrawal',
+    contractId: `project_test:${release.packetSha256}`,
+    packetSha256: release.packetSha256,
+    withdrawnAt: '2026-12-07T03:00:00.000Z',
+    reason: 'Incorrect panel quantity',
+  }
+  const onApplyWithdrawal = vi.fn().mockResolvedValue({ ok: true })
+  render(
+    <ReleaseList
+      releases={[release]}
+      integrity={['ok']}
+      workflowStatuses={['withdrawn']}
+      projectId="project_test"
+      onApplyWithdrawal={onApplyWithdrawal}
+    />,
+  )
+  expect(screen.getByText(/Withdrawn by workflow/)).toBeTruthy()
+  const input = screen.getByLabelText('Import workflow withdrawal for revision 1')
+  fireEvent.change(input, {
+    target: {
+      files: [
+        new File([JSON.stringify(withdrawal)], 'withdrawal.json', { type: 'application/json' }),
+      ],
+    },
+  })
+  await waitFor(() =>
+    expect(onApplyWithdrawal).toHaveBeenCalledWith({ releaseId: release.id, withdrawal }),
+  )
+  expect(await screen.findByText('Withdrawal imported.')).toBeTruthy()
+})

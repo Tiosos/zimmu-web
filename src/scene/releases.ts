@@ -1,7 +1,12 @@
 import type { ProductionReleaseRecord } from '../ui/productionReleaseAssessment'
-import { validateHandoffReceipt, type WorkflowHandoffReceipt } from './workflowReceipt'
+import {
+  validateHandoffReceipt,
+  validateHandoffWithdrawal,
+  type WorkflowHandoffReceipt,
+  type WorkflowHandoffWithdrawal,
+} from './workflowReceipt'
 
-export type { WorkflowHandoffReceipt } from './workflowReceipt'
+export type { WorkflowHandoffReceipt, WorkflowHandoffWithdrawal } from './workflowReceipt'
 
 export const MAX_RELEASE_SOURCE_BYTES = 16 * 1024 * 1024
 export const MAX_RELEASED_BY_LENGTH = 100
@@ -14,6 +19,7 @@ export interface WorkflowReleaseHandoff {
   exportedAt: string
   receipts: WorkflowHandoffReceipt[]
   importedAt?: string
+  withdrawal?: WorkflowHandoffWithdrawal
 }
 
 export interface ProductionRelease {
@@ -71,7 +77,7 @@ function readHandoff(
 ): WorkflowReleaseHandoff | undefined | null {
   if (value === undefined) return undefined
   if (!isRecord(value)) return null
-  const { contractId, exportedAt, receipts, importedAt } = value
+  const { contractId, exportedAt, receipts, importedAt, withdrawal } = value
   if (typeof contractId !== 'string' || !contractId.endsWith(`:${packetSha256}`)) return null
   if (typeof exportedAt !== 'string' || !Number.isFinite(Date.parse(exportedAt))) return null
   if (!Array.isArray(receipts)) return null
@@ -89,6 +95,20 @@ function readHandoff(
     return null
   const handoff: WorkflowReleaseHandoff = { contractId, exportedAt, receipts: parsed }
   if (importedAt !== undefined) handoff.importedAt = importedAt as string
+  if (withdrawal !== undefined) {
+    let parsedWithdrawal: WorkflowHandoffWithdrawal
+    try {
+      parsedWithdrawal = validateHandoffWithdrawal(withdrawal)
+    } catch {
+      return null
+    }
+    if (
+      parsedWithdrawal.contractId !== contractId ||
+      parsedWithdrawal.packetSha256 !== packetSha256
+    )
+      return null
+    handoff.withdrawal = parsedWithdrawal
+  }
   return handoff
 }
 
@@ -279,7 +299,13 @@ export async function recordRelease(
   return { ok: true, releases: [...existing, release], release }
 }
 
-export type WorkflowStatus = 'candidate' | 'registered' | 'current' | 'superseded' | 'rejected'
+export type WorkflowStatus =
+  | 'candidate'
+  | 'registered'
+  | 'current'
+  | 'superseded'
+  | 'rejected'
+  | 'withdrawn'
 
 const receiptTime = (receipt: WorkflowHandoffReceipt): string =>
   receipt.status === 'acknowledged'
@@ -289,6 +315,25 @@ const receiptTime = (receipt: WorkflowHandoffReceipt): string =>
 const receiptMatches = (release: ProductionRelease, receipt: WorkflowHandoffReceipt): boolean =>
   release.handoff?.contractId === receipt.contractId &&
   release.packetSha256 === receipt.packetSha256
+
+const latestAcknowledgement = (release: ProductionRelease): string | null =>
+  release.handoff?.receipts
+    .filter((receipt) => receipt.status === 'acknowledged' && receiptMatches(release, receipt))
+    .map(receiptTime)
+    .sort()
+    .at(-1) ?? null
+
+const isWithdrawn = (release: ProductionRelease): boolean => {
+  const withdrawal = release.handoff?.withdrawal
+  if (withdrawal === undefined) return false
+  if (
+    withdrawal.contractId !== release.handoff?.contractId ||
+    withdrawal.packetSha256 !== release.packetSha256
+  )
+    return false
+  const acknowledged = latestAcknowledgement(release)
+  return acknowledged === null || withdrawal.withdrawnAt > acknowledged
+}
 
 // The result is aligned with `releases`; an unreadable or corrupted entry is never current.
 export function deriveWorkflowStatuses(
@@ -306,28 +351,15 @@ export function deriveWorkflowStatuses(
       state === 'ok' &&
       isReadable(entry) &&
       entry.handoff !== undefined &&
-      entry.handoff.receipts.some(
-        (receipt) => receipt.status === 'acknowledged' && receiptMatches(entry, receipt),
-      ),
+      !isWithdrawn(entry) &&
+      latestAcknowledgement(entry) !== null,
   )
   const current = acknowledged.reduce<(typeof acknowledged)[number] | undefined>((best, item) => {
     if (best === undefined) return item
     const entry = item.entry as ProductionRelease
     const incumbent = best.entry as ProductionRelease
-    const itemTime = entry
-      .handoff!.receipts.filter(
-        (receipt) => receipt.status === 'acknowledged' && receiptMatches(entry, receipt),
-      )
-      .map(receiptTime)
-      .sort()
-      .at(-1)!
-    const bestTime = incumbent
-      .handoff!.receipts.filter(
-        (receipt) => receipt.status === 'acknowledged' && receiptMatches(incumbent, receipt),
-      )
-      .map(receiptTime)
-      .sort()
-      .at(-1)!
+    const itemTime = latestAcknowledgement(entry)!
+    const bestTime = latestAcknowledgement(incumbent)!
     if (itemTime !== bestTime) return itemTime > bestTime ? item : best
     return entry.revision > incumbent.revision ? item : best
   }, undefined)
@@ -341,6 +373,7 @@ export function deriveWorkflowStatuses(
     )
       return 'candidate'
     const receipts = entry.handoff.receipts.filter((receipt) => receiptMatches(entry, receipt))
+    if (isWithdrawn(entry)) return 'withdrawn'
     if (receipts.some((receipt) => receipt.status === 'acknowledged'))
       return current?.entry === entry ? 'current' : 'superseded'
     const latest = [...receipts].sort((a, b) => receiptTime(b).localeCompare(receiptTime(a)))[0]
@@ -441,6 +474,64 @@ export function applyWorkflowReceipt(
     receipts,
     importedAt: new Date(input.importedAt ?? new Date()).toISOString(),
   }
+  return {
+    ok: true,
+    releases: entries.map((entry) => (entry === target ? { ...target, handoff } : entry)),
+  }
+}
+
+export type WithdrawalRefusal =
+  | 'not-found'
+  | 'invalid-withdrawal'
+  | 'no-contract'
+  | 'mismatch'
+  | 'corrupted-snapshot'
+  | 'stale'
+export type ApplyWithdrawalResult =
+  | { ok: true; releases: ReleaseEntry[] }
+  | { ok: false; reason: WithdrawalRefusal }
+
+export function applyWorkflowWithdrawal(
+  entries: readonly ReleaseEntry[],
+  input: {
+    releaseId: string
+    projectId: string
+    withdrawal: unknown
+    integrity?: ReleaseIntegrity
+    importedAt?: Date
+  },
+): ApplyWithdrawalResult {
+  const target = entries.find((entry) => isReadable(entry) && entry.id === input.releaseId)
+  if (target === undefined || !isReadable(target)) return { ok: false, reason: 'not-found' }
+  if (input.integrity !== undefined && input.integrity !== 'ok')
+    return { ok: false, reason: 'corrupted-snapshot' }
+  let withdrawal: WorkflowHandoffWithdrawal
+  try {
+    withdrawal = validateHandoffWithdrawal(input.withdrawal)
+  } catch {
+    return { ok: false, reason: 'invalid-withdrawal' }
+  }
+  if (target.handoff === undefined) return { ok: false, reason: 'no-contract' }
+  const expectedContract = `${input.projectId}:${target.packetSha256}`
+  if (
+    target.handoff.contractId !== expectedContract ||
+    withdrawal.contractId !== target.handoff.contractId ||
+    withdrawal.packetSha256 !== target.packetSha256
+  )
+    return { ok: false, reason: 'mismatch' }
+  const existing = target.handoff.withdrawal
+  if (
+    existing !== undefined &&
+    existing.contractId === withdrawal.contractId &&
+    existing.packetSha256 === withdrawal.packetSha256 &&
+    existing.withdrawnAt >= withdrawal.withdrawnAt
+  )
+    return { ok: true, releases: [...entries] }
+  const stored: WorkflowHandoffWithdrawal = {
+    ...withdrawal,
+    importedAt: new Date(input.importedAt ?? new Date()).toISOString(),
+  }
+  const handoff: WorkflowReleaseHandoff = { ...target.handoff, withdrawal: stored }
   return {
     ok: true,
     releases: entries.map((entry) => (entry === target ? { ...target, handoff } : entry)),
