@@ -340,9 +340,17 @@ function App() {
     onAddFingerJoint,
   })
 
-  const { library, clearance, saveRate, deleteEntry, setClearance } = useMaterialLibrary()
+  const {
+    library,
+    replaceLibrary,
+    clearance,
+    saveRate,
+    deleteEntry,
+    setClearance,
+  } = useMaterialLibrary()
   const {
     hardwareLibrary,
+    replaceHardwareLibrary,
     saveHardwareEntry,
     deleteHardwareEntry: deleteHardwareLibraryEntry,
   } = useHardwareLibrary()
@@ -453,6 +461,7 @@ function App() {
     attachHandoff,
     applyReceipt,
     applyWithdrawal,
+    openReleaseCopy,
     recoverySnapshot,
   } = useFile({
     scene,
@@ -461,6 +470,10 @@ function App() {
       replaceScene(envelope.scene)
       cameraStateRef.current = envelope.camera
       setLoadedCamera(envelope.camera)
+    },
+    onRestoreLibraries: (materials, hardware) => {
+      replaceLibrary(materials)
+      replaceHardwareLibrary(hardware)
     },
   })
 
@@ -1515,6 +1528,7 @@ function App() {
                     projectId: project.id,
                     onApplyReceipt: applyReceipt,
                     onApplyWithdrawal: applyWithdrawal,
+                    onOpenReleaseCopy: openReleaseCopy,
                     onCompare: (release) => {
                       setPacketVerificationOpen(false)
                       setComparisonRelease(release)

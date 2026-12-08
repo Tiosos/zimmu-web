@@ -33,6 +33,7 @@ export interface ReleaseHandoffConfig {
     releaseId: string
     contractId: string
     exportedAt?: Date
+    projectSnapshot?: { schemaVersion: 1; json: string; sha256: string }
   }) => Promise<{ ok: true } | { ok: false; reason: AttachContractRefusal }>
 }
 
@@ -244,6 +245,7 @@ export function ProductionReleaseGate({
           releaseId: handoffRelease.id,
           contractId: result.contract.contractId,
           exportedAt: new Date(),
+          projectSnapshot: result.contract.projectSnapshot,
         })
         if (!attached.ok) {
           setHandoffMessage(ATTACH_REFUSAL_TEXT[attached.reason])

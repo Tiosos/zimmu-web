@@ -20,6 +20,7 @@ export interface WorkflowReleaseHandoff {
   receipts: WorkflowHandoffReceipt[]
   importedAt?: string
   withdrawal?: WorkflowHandoffWithdrawal
+  projectSnapshot?: { schemaVersion: 1; json: string; sha256: string }
 }
 
 export interface ProductionRelease {
@@ -108,6 +109,19 @@ function readHandoff(
     )
       return null
     handoff.withdrawal = parsedWithdrawal
+  }
+  const { projectSnapshot } = value
+  if (projectSnapshot !== undefined) {
+    if (!isRecord(projectSnapshot)) return null
+    const { schemaVersion, json, sha256 } = projectSnapshot
+    if (
+      schemaVersion !== 1 ||
+      typeof json !== 'string' ||
+      typeof sha256 !== 'string' ||
+      !HEX64.test(sha256)
+    )
+      return null
+    handoff.projectSnapshot = { schemaVersion: 1, json, sha256: sha256.toLowerCase() }
   }
   return handoff
 }
@@ -390,7 +404,12 @@ export type AttachContractResult =
 
 export function attachWorkflowContract(
   entries: readonly ReleaseEntry[],
-  input: { releaseId: string; contractId: string; exportedAt?: Date },
+  input: {
+    releaseId: string
+    contractId: string
+    exportedAt?: Date
+    projectSnapshot?: WorkflowReleaseHandoff['projectSnapshot']
+  },
 ): AttachContractResult {
   const target = entries.find((entry) => isReadable(entry) && entry.id === input.releaseId)
   if (target === undefined || !isReadable(target)) return { ok: false, reason: 'not-found' }
@@ -401,6 +420,10 @@ export function attachWorkflowContract(
     exportedAt: new Date(input.exportedAt ?? new Date()).toISOString(),
     receipts: target.handoff?.receipts ?? [],
     ...(target.handoff?.importedAt === undefined ? {} : { importedAt: target.handoff.importedAt }),
+    ...(target.handoff?.withdrawal === undefined ? {} : { withdrawal: target.handoff.withdrawal }),
+    ...(input.projectSnapshot === undefined && target.handoff?.projectSnapshot === undefined
+      ? {}
+      : { projectSnapshot: input.projectSnapshot ?? target.handoff?.projectSnapshot }),
   }
   return {
     ok: true,

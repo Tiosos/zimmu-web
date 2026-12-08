@@ -4,6 +4,7 @@ import { readHardwareLibrary, writeHardwareEntry, deleteHardwareEntry } from './
 
 export interface UseHardwareLibraryResult {
   hardwareLibrary: Record<string, HardwareLibraryEntry>
+  replaceHardwareLibrary: (library: Record<string, HardwareLibraryEntry>) => void
   saveHardwareEntry: (key: string, entry: HardwareLibraryEntry) => void
   deleteHardwareEntry: (key: string) => void
 }
@@ -37,5 +38,25 @@ export function useHardwareLibrary(): UseHardwareLibraryResult {
     )
   }, [])
 
-  return { hardwareLibrary, saveHardwareEntry, deleteHardwareEntry: removeEntry }
+  const replaceHardwareLibrary = useCallback(
+    (nextLibrary: Record<string, HardwareLibraryEntry>) => {
+      const next = { ...nextLibrary }
+      setHardwareLibrary(next)
+      const writes = Object.entries(next).map(([key, entry]) => writeHardwareEntry(key, entry))
+      const removals = Object.keys(hardwareLibrary)
+        .filter((key) => !(key in next))
+        .map((key) => deleteHardwareEntry(key))
+      void Promise.all([...writes, ...removals]).catch((err: unknown) =>
+        console.error('Failed to restore hardware library:', err),
+      )
+    },
+    [hardwareLibrary],
+  )
+
+  return {
+    hardwareLibrary,
+    replaceHardwareLibrary,
+    saveHardwareEntry,
+    deleteHardwareEntry: removeEntry,
+  }
 }
