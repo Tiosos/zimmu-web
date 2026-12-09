@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { validateHandoffContract } from '../scene/workflowHandoff'
+import type { OpenSnapshotRefusal } from '../scene/releaseSnapshot'
 import {
   isReadable,
   type ProductionRelease,
@@ -34,6 +36,14 @@ const WITHDRAWAL_REFUSAL_TEXT: Record<WithdrawalRefusal, string> = {
   stale: 'The release list changed. Try again.',
 }
 
+const COPY_REFUSAL_TEXT: Record<OpenSnapshotRefusal | 'cancelled', string> = {
+  'invalid-source': 'The frozen source is not readable.',
+  'no-snapshot': 'Select the original handoff JSON for this release.',
+  'invalid-snapshot': 'The handoff project snapshot did not pass its hash check.',
+  'invalid-project': 'The frozen project structure is not valid.',
+  cancelled: 'The snapshot was not opened.',
+}
+
 const RECEIPT_REFUSAL_TEXT: Record<ReceiptRefusal, string> = {
   'not-found': 'The release is no longer in this file.',
   'invalid-receipt': 'The selected file is not a valid workflow receipt.',
@@ -51,6 +61,7 @@ export function ReleaseList({
   projectId,
   onApplyReceipt,
   onApplyWithdrawal,
+  onOpenReleaseCopy,
   onCompare,
 }: {
   releases: readonly ReleaseEntry[]
@@ -65,6 +76,10 @@ export function ReleaseList({
     releaseId: string
     withdrawal: unknown
   }) => Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }>
+  onOpenReleaseCopy?: (
+    release: ProductionRelease,
+    projectSnapshotJson?: string,
+  ) => Promise<{ ok: true } | { ok: false; reason: OpenSnapshotRefusal | 'cancelled' }>
   onCompare?: (release: ProductionRelease) => void
 }) {
   const [receiptMessages, setReceiptMessages] = useState<Record<string, string>>({})
@@ -113,6 +128,32 @@ export function ReleaseList({
       }))
     }
   }
+  const openCopy = async (release: ProductionRelease, file?: File) => {
+    if (!onOpenReleaseCopy) return
+    const key = `${release.id}:copy`
+    setReceiptMessages((prev) => ({ ...prev, [key]: '' }))
+    let snapshotJson: string | undefined
+    if (release.handoff?.projectSnapshot === undefined) {
+      if (file === undefined) return
+      try {
+        const contract = await validateHandoffContract(JSON.parse(await file.text()))
+        snapshotJson = contract.projectSnapshot.json
+      } catch {
+        setReceiptMessages((prev) => ({
+          ...prev,
+          [key]: COPY_REFUSAL_TEXT['invalid-snapshot'],
+        }))
+        return
+      }
+    }
+    const result = await onOpenReleaseCopy(release, snapshotJson)
+    setReceiptMessages((prev) => ({
+      ...prev,
+      [key]: result.ok
+        ? `Opened a copy of revision ${release.revision}. The original file is unchanged; save this copy as a new file.`
+        : COPY_REFUSAL_TEXT[result.reason],
+    }))
+  }
   return (
     <section aria-label="Recorded releases" className="my-4 rounded border p-3">
       <h3 className="font-semibold">Recorded releases</h3>
@@ -150,6 +191,35 @@ export function ReleaseList({
                   >
                     Compare with this release
                   </Button>
+                )}
+                {status === 'ok' && onOpenReleaseCopy && (
+                  <div className="my-1">
+                    <Button
+                      variant="outline"
+                      aria-label={`Open snapshot of revision ${entry.revision} as copy`}
+                      disabled={entry.handoff?.projectSnapshot === undefined}
+                      onClick={() => void openCopy(entry)}
+                    >
+                      Open snapshot as copy
+                    </Button>
+                    {entry.handoff?.projectSnapshot === undefined && (
+                      <label className="block">
+                        Original handoff JSON for revision {entry.revision}{' '}
+                        <input
+                          type="file"
+                          accept=".json"
+                          aria-label={`Original handoff JSON for revision ${entry.revision}`}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0]
+                            if (file) void openCopy(entry, file)
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+                {receiptMessages[`${entry.id}:copy`] && (
+                  <p role="status">{receiptMessages[`${entry.id}:copy`]}</p>
                 )}
                 {onApplyReceipt && (
                   <label className="block">

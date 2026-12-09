@@ -12,6 +12,7 @@ import type {
   WorkflowStatus,
   WithdrawalRefusal,
 } from '../scene/releases'
+import type { OpenSnapshotRefusal } from '../scene/releaseSnapshot'
 import {
   MAX_PACKET_BYTES,
   verifyProductionPacket,
@@ -31,6 +32,10 @@ export interface VerifierRecording extends ReleaseRecording {
     releaseId: string
     withdrawal: unknown
   }) => Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }>
+  onOpenReleaseCopy?: (
+    release: ProductionRelease,
+    projectSnapshotJson?: string,
+  ) => Promise<{ ok: true } | { ok: false; reason: OpenSnapshotRefusal | 'cancelled' }>
   onCompare?: (release: ProductionRelease) => void
 }
 
@@ -107,6 +112,7 @@ export function ProductionPacketVerifier({
           projectId={recording.projectId}
           onApplyReceipt={recording.onApplyReceipt}
           onApplyWithdrawal={recording.onApplyWithdrawal}
+          onOpenReleaseCopy={recording.onOpenReleaseCopy}
           onCompare={recording.onCompare}
         />
       )}

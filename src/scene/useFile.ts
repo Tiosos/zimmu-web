@@ -3,6 +3,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } fr
 import type {
   Part,
   CutDef,
+  HardwareLibraryEntry,
   MaterialDef,
   Scene,
   CameraState,
@@ -31,6 +32,7 @@ import {
   ZimmuFileValidationError,
 } from './fileValidation'
 import { defaultProject, reconcileProject, type ProjectStructure } from './projectStructure'
+import { openReleaseSnapshot, type OpenSnapshotRefusal } from './releaseSnapshot'
 import {
   applyWorkflowReceipt,
   applyWorkflowWithdrawal,
@@ -57,6 +59,10 @@ interface UseFileInput {
   scene: Scene
   getCameraState: () => CameraState
   onFileLoaded: (envelope: ZimmuFile) => void
+  onRestoreLibraries?: (
+    materialLibrary: Record<string, MaterialDef>,
+    hardwareLibrary: Record<string, HardwareLibraryEntry>,
+  ) => void
 }
 
 export interface UseFileResult {
@@ -85,6 +91,7 @@ export interface UseFileResult {
     releaseId: string
     contractId: string
     exportedAt?: Date
+    projectSnapshot?: { schemaVersion: 1; json: string; sha256: string }
   }) => Promise<{ ok: true } | { ok: false; reason: AttachContractRefusal }>
   applyReceipt: (input: {
     releaseId: string
@@ -96,6 +103,10 @@ export interface UseFileResult {
     withdrawal: unknown
     importedAt?: Date
   }) => Promise<{ ok: true } | { ok: false; reason: WithdrawalRefusal }>
+  openReleaseCopy: (
+    release: ReleaseEntry,
+    projectSnapshotJson?: string,
+  ) => Promise<{ ok: true } | { ok: false; reason: OpenSnapshotRefusal | 'cancelled' }>
   /** Read-only view of the current file; never touches the saved snapshot or the dirty flag. */
   recoverySnapshot: () => { text: string; filename: string }
 }
@@ -508,7 +519,12 @@ export function parseFile(text: string): ZimmuFile {
   })
 }
 
-export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): UseFileResult {
+export function useFile({
+  scene,
+  getCameraState,
+  onFileLoaded,
+  onRestoreLibraries,
+}: UseFileInput): UseFileResult {
   const [fileReady, setFileReady] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
   const [projectName, setProjectNameState] = useState('Untitled')
@@ -849,6 +865,48 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     onFileLoadedRef.current(envelope)
   }, [guardUnsaved])
 
+  const openReleaseCopy = useCallback(
+    async (
+      release: ReleaseEntry,
+      projectSnapshotJson?: string,
+    ): Promise<{ ok: true } | { ok: false; reason: OpenSnapshotRefusal | 'cancelled' }> => {
+      if (!guardUnsaved()) return { ok: false, reason: 'cancelled' }
+      const result = await openReleaseSnapshot({
+        release,
+        camera: getCameraStateRef.current(),
+        fileFormatVersion: FILE_FORMAT_VERSION,
+        appVersion: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
+        projectSnapshotJson,
+      })
+      if (!result.ok) return result
+      const { envelope } = result
+      const project = envelope.project!
+      handleRef.current = null
+      createdAtRef.current = null
+      projectNameRef.current = envelope.name
+      lastSavedSceneRef.current = sceneJson(envelope.scene)
+      lastSavedProjectNameRef.current = envelope.name
+      projectRef.current = project
+      lastSavedProjectRef.current = JSON.stringify(project)
+      pendingMigrationRef.current = false
+      applyReleases([])
+      setProjectState(project)
+      resetProjectHistory(project)
+      activeItemIdRef.current = project.areas[0].rooms[0].items[0].id
+      setActiveItemIdState(activeItemIdRef.current)
+      isDirtyRef.current = true
+      setFileName(null)
+      setProjectNameState(envelope.name)
+      setIsDirty(true)
+      setFileError(null)
+      onRestoreLibraries?.(result.materialLibrary, result.hardwareLibrary)
+      await idb.clearHandle()
+      onFileLoadedRef.current(envelope)
+      return { ok: true }
+    },
+    [guardUnsaved, onRestoreLibraries],
+  )
+
   const setProjectName = useCallback((name: string) => {
     const trimmed = name.trim() || 'Untitled'
     projectNameRef.current = trimmed
@@ -879,6 +937,7 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
       releaseId: string
       contractId: string
       exportedAt?: Date
+      projectSnapshot?: { schemaVersion: 1; json: string; sha256: string }
     }): Promise<{ ok: true } | { ok: false; reason: AttachContractRefusal }> => {
       const base = releasesRef.current
       const result = attachWorkflowContract(base, input)
@@ -1010,6 +1069,7 @@ export function useFile({ scene, getCameraState, onFileLoaded }: UseFileInput): 
     attachHandoff,
     applyReceipt,
     applyWithdrawal,
+    openReleaseCopy,
     recoverySnapshot,
   }
 }

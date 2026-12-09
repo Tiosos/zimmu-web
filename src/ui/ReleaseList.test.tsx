@@ -145,3 +145,26 @@ it('shows withdrawn status and imports a workflow withdrawal', async () => {
   )
   expect(await screen.findByText('Withdrawal imported.')).toBeTruthy()
 })
+
+it('opens a frozen snapshot as a copy', async () => {
+  const release = await makeRelease({
+    handoff: {
+      contractId: `project_test:${'a'.repeat(64)}`,
+      exportedAt: '2026-12-09T00:00:00.000Z',
+      receipts: [],
+      projectSnapshot: { schemaVersion: 1, json: '{}', sha256: '0'.repeat(64) },
+    },
+  })
+  const onOpenReleaseCopy = vi.fn().mockResolvedValue({ ok: true })
+  render(
+    <ReleaseList
+      releases={[release]}
+      integrity={['ok']}
+      projectId="project_test"
+      onOpenReleaseCopy={onOpenReleaseCopy}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Open snapshot of revision 1 as copy' }))
+  await waitFor(() => expect(onOpenReleaseCopy).toHaveBeenCalledWith(release, undefined))
+  expect(await screen.findByText(/Opened a copy of revision 1/)).toBeTruthy()
+})

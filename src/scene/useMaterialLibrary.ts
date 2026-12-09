@@ -12,6 +12,7 @@ import {
 
 export interface UseMaterialLibraryResult {
   library: Record<string, MaterialDef>
+  replaceLibrary: (library: Record<string, MaterialDef>) => void
   clearance: number
   saveRate: (name: string, def: MaterialDef) => void
   deleteEntry: (name: string) => void
@@ -59,5 +60,20 @@ export function useMaterialLibrary(): UseMaterialLibraryResult {
     )
   }, [])
 
-  return { library, clearance, saveRate, deleteEntry, setClearance }
+  const replaceLibrary = useCallback(
+    (nextLibrary: Record<string, MaterialDef>) => {
+      const next = { ...nextLibrary }
+      setLibrary(next)
+      const writes = Object.entries(next).map(([name, def]) => writeLibraryEntry(name, def))
+      const removals = Object.keys(library)
+        .filter((name) => !(name in next))
+        .map((name) => deleteLibraryEntry(name))
+      void Promise.all([...writes, ...removals]).catch((err: unknown) =>
+        console.error('Failed to restore material library:', err),
+      )
+    },
+    [library],
+  )
+
+  return { library, replaceLibrary, clearance, saveRate, deleteEntry, setClearance }
 }
