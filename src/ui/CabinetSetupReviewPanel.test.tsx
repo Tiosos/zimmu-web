@@ -14,7 +14,15 @@ const review: CabinetSetupReview = {
       severity: 'blocker',
       code: 'stock-unresolved',
       message: 'Material is not resolved.',
-      targets: [{ id: 'part_1', label: 'Side', cabinetId: 'cmp_1', parentId: null }],
+      targets: [
+        {
+          id: 'part_1',
+          label: 'Side',
+          selection: { kind: 'part', id: 'part_1' },
+          cabinetId: 'cmp_1',
+          parentId: null,
+        },
+      ],
       editor: 'materials',
     },
   ],
@@ -44,10 +52,46 @@ describe('CabinetSetupReviewPanel', () => {
     expect(screen.getByText(/read-only; use a finding action/)).toBeTruthy()
   })
 
-  it('opens the editor named by a finding action', () => {
+  it('opens the named editor with the finding target', () => {
     const onOpenEditor = vi.fn()
     render(<CabinetSetupReviewPanel review={review} onOpenEditor={onOpenEditor} />)
-    fireEvent.click(screen.getAllByRole('button', { name: 'Fix in Materials' })[0])
-    expect(onOpenEditor).toHaveBeenCalledWith('materials')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open in Materials' })[0])
+    expect(onOpenEditor).toHaveBeenCalledWith('materials', { kind: 'part', id: 'part_1' })
+  })
+
+  it('opens the first target and explains multi-target findings', () => {
+    const onOpenEditor = vi.fn()
+    const multi = {
+      ...review,
+      findings: [
+        {
+          ...review.findings[0],
+          targets: [
+            ...review.findings[0].targets,
+            {
+              id: 'part_2',
+              label: 'Back',
+              selection: { kind: 'part' as const, id: 'part_2' },
+              cabinetId: 'cmp_1',
+              parentId: null,
+            },
+          ],
+        },
+      ],
+    }
+    render(<CabinetSetupReviewPanel review={multi} onOpenEditor={onOpenEditor} />)
+    expect(screen.getByText('2 targets · opens the first')).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open in Materials' })[0])
+    expect(onOpenEditor).toHaveBeenCalledWith('materials', { kind: 'part', id: 'part_1' })
+  })
+
+  it('shows the stale-target status without editing', () => {
+    render(
+      <CabinetSetupReviewPanel
+        review={review}
+        status="The target is no longer in this revision; opened the editor without selection."
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toContain('no longer in this revision')
   })
 })

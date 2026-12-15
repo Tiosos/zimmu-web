@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CABINET_CATALOGUE } from './catalogue'
-import { reviewCabinetSetup } from './cabinetSetupReview'
+import { reviewCabinetSetup, setupTargetExists } from './cabinetSetupReview'
 import { manufacturingProject } from './__fixtures__/manufacturingProject'
 import { defaultProject } from './projectStructure'
 import type { CarcaseComponent } from './types'
@@ -60,6 +60,11 @@ describe('reviewCabinetSetup', () => {
       second!.findings.map((finding) => finding.id),
     )
     expect(first!.findings.some((finding) => finding.code === 'stock-unresolved')).toBe(true)
+    expect(
+      first!.findings
+        .find((finding) => finding.code === 'stock-unresolved')!
+        .targets.every((target) => target.selection.kind === 'part'),
+    ).toBe(true)
     const withoutPart = {
       ...project,
       areas: project.areas.map((area) => ({
@@ -84,6 +89,13 @@ describe('reviewCabinetSetup', () => {
     })
     expect(review!.impact.cutlistRows.length).toBeGreaterThan(0)
     expect(review!.impact.labels.length).toBeGreaterThan(0)
+  })
+
+  it('checks part and component targets against the current scene', () => {
+    const scene = manufacturingProject()
+    expect(setupTargetExists(scene, { kind: 'part', id: scene.parts[0].id })).toBe(true)
+    expect(setupTargetExists(scene, { kind: 'component', id: scene.components[0].id })).toBe(true)
+    expect(setupTargetExists(scene, { kind: 'part', id: 'missing' })).toBe(false)
   })
 
   it('marks a cabinet without a catalogue pin as detached', () => {
