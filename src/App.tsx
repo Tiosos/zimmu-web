@@ -17,6 +17,7 @@ import { ModelingToolbar } from './ui/ModelingToolbar'
 import { WorkbenchStatusBar } from './ui/WorkbenchStatusBar'
 import { ProjectRoomWorkspace } from './ui/ProjectRoomWorkspace'
 import { CabinetEditorWorkspace } from './ui/CabinetEditorWorkspace'
+import { reviewCabinetSetup, type SetupEditor } from './scene/cabinetSetupReview'
 import { ViewportModesNav, ViewportModesOverlay, ViewportModesPanel } from './ui/ViewportModes'
 import { MODES } from './ui/viewportModeData'
 import { ManufacturingWorkspace } from './ui/ManufacturingWorkspace'
@@ -476,6 +477,34 @@ function App() {
       replaceHardwareLibrary(hardware)
     },
   })
+
+  const setupReview = useMemo(
+    () => reviewCabinetSetup({ scene, project, itemId: activeItemId, materialLibrary: library }),
+    [scene, project, activeItemId, library],
+  )
+  const openSetupEditor = useCallback(
+    (editor: SetupEditor) => {
+      const tabs: Partial<Record<SetupEditor, CabinetTab>> = {
+        layout: 'layout',
+        construction: 'construction',
+        fronts: 'fronts',
+        interiors: 'interiors',
+        materials: 'materials',
+        hardware: 'hardware',
+        appliances: 'appliances',
+        services: 'services',
+        worktops: 'layout',
+      }
+      const tab = tabs[editor]
+      if (tab !== undefined) {
+        setCabinetTab(tab)
+        setPerspective('cabinet')
+      } else if (editor === 'readiness') {
+        setPerspective('manufacture')
+      }
+    },
+    [setPerspective],
+  )
 
   const liveOpeningTransient =
     openingMotionOpen && openingTransient?.signature === openingSignature(scene, project)
@@ -1224,6 +1253,8 @@ function App() {
           <CabinetEditorWorkspace
             tab={cabinetTab}
             onTabChange={setCabinetTab}
+            review={setupReview}
+            onOpenSetupEditor={openSetupEditor}
             preview={{
               cabinet: selectedCarcase,
               parts: cabinetParts,

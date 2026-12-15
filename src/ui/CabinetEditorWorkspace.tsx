@@ -11,6 +11,8 @@ import type {
 import { CabinetProjection } from './CabinetProjection'
 import { SectionElevation } from './SectionElevation'
 import { CabinetGroupNav } from './CabinetGroupNav'
+import { CabinetSetupReviewPanel } from './CabinetSetupReviewPanel'
+import type { CabinetSetupReview, SetupEditor } from '../scene/cabinetSetupReview'
 import { ALL_CABINET_TABS } from './cabinetTabGroups'
 import type { CabinetTab } from './CabinetEditor'
 
@@ -29,10 +31,14 @@ export function CabinetEditorWorkspace({
   onTabChange,
   children,
   preview,
+  review = null,
+  onOpenSetupEditor,
 }: {
   tab: CabinetTab
   onTabChange: (t: CabinetTab) => void
   children: ReactNode
+  review?: CabinetSetupReview | null
+  onOpenSetupEditor?: (editor: SetupEditor) => void
   preview: {
     cabinet: CarcaseComponent
     parts: Part[]
@@ -46,7 +52,16 @@ export function CabinetEditorWorkspace({
 }) {
   const [viewMode, setViewMode] = useState<ViewMode>('Front')
   const position = ALL_CABINET_TABS.indexOf(tab) + 1
-  const { cabinet, parts, byId, materials, selectedPartId, onSelectPart, selectedSectionId, onSelectSection } = preview
+  const {
+    cabinet,
+    parts,
+    byId,
+    materials,
+    selectedPartId,
+    onSelectPart,
+    selectedSectionId,
+    onSelectSection,
+  } = preview
 
   const projectionView = viewMode === 'Top' || viewMode === 'End' ? viewMode : 'Front'
   const isExploded = viewMode === 'Exploded'
@@ -75,14 +90,20 @@ export function CabinetEditorWorkspace({
             </button>
           ))}
         </div>
-        <span className="zim-cep-readonly" title="Preview is derived from scene data and is never saved">
+        <span
+          className="zim-cep-readonly"
+          title="Preview is derived from scene data and is never saved"
+        >
           read-only
         </span>
       </div>
 
       <div className="zim-cep-body">
         <CabinetGroupNav active={tab} onTabChange={onTabChange} />
-        <div className="zim-cep-editor">{children}</div>
+        <div className="zim-cep-editor">
+          {children}
+          <CabinetSetupReviewPanel review={review} onOpenEditor={onOpenSetupEditor} />
+        </div>
         <aside className="zim-cep-preview" aria-label="Live cabinet preview">
           <div className="zim-cep-ptitle">
             Live preview
@@ -127,7 +148,9 @@ export function CabinetEditorWorkspace({
         <span className="zim-cep-sep">·</span>
         <span>{parts.length} parts</span>
         <span className="zim-sp" />
-        <span>{tab} · {position} / 16</span>
+        <span>
+          {tab} · {position} / 16
+        </span>
         <span className="zim-cep-sep">·</span>
         <span>view: {viewMode.toLowerCase()}</span>
       </div>
