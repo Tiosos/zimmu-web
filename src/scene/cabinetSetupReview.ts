@@ -22,12 +22,23 @@ export type SetupEditor =
   | 'services'
   | 'readiness'
 
+export interface SetupTargetSelection {
+  kind: 'part' | 'component'
+  id: string
+}
+
 export interface CabinetSetupFinding {
   id: string
   severity: 'blocker' | 'review' | 'info'
   code: string
   message: string
-  targets: { id: string; label: string; cabinetId: string | null; parentId: string | null }[]
+  targets: {
+    id: string
+    label: string
+    selection: SetupTargetSelection
+    cabinetId: string | null
+    parentId: string | null
+  }[]
   editor: SetupEditor
 }
 
@@ -157,6 +168,12 @@ function collectItemIds(
   return { item, cabinetIds, partIds }
 }
 
+export function setupTargetExists(scene: Scene, target: SetupTargetSelection): boolean {
+  return target.kind === 'part'
+    ? scene.parts.some((part) => part.id === target.id)
+    : scene.components.some((component) => component.id === target.id)
+}
+
 function stableId(source: string, code: string, targets: string[]): string {
   const key = `${source}:${code}:${[...targets].sort().join('|')}`
   let hash = 2166136261
@@ -234,6 +251,7 @@ export function reviewCabinetSetup(input: {
       targets.map((target) => ({
         id: target.id,
         label: target.label,
+        selection: { kind: 'part' as const, id: target.id },
         cabinetId: target.cabinetId,
         parentId: target.parentId,
       })),
@@ -257,6 +275,7 @@ export function reviewCabinetSetup(input: {
       targets.map((target) => ({
         id: target.selection.id,
         label: target.label,
+        selection: { kind: target.selection.kind, id: target.selection.id },
         cabinetId: null,
         parentId: null,
       })),

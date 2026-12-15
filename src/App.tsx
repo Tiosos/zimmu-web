@@ -17,7 +17,12 @@ import { ModelingToolbar } from './ui/ModelingToolbar'
 import { WorkbenchStatusBar } from './ui/WorkbenchStatusBar'
 import { ProjectRoomWorkspace } from './ui/ProjectRoomWorkspace'
 import { CabinetEditorWorkspace } from './ui/CabinetEditorWorkspace'
-import { reviewCabinetSetup, type SetupEditor } from './scene/cabinetSetupReview'
+import {
+  reviewCabinetSetup,
+  setupTargetExists,
+  type SetupEditor,
+  type SetupTargetSelection,
+} from './scene/cabinetSetupReview'
 import { ViewportModesNav, ViewportModesOverlay, ViewportModesPanel } from './ui/ViewportModes'
 import { MODES } from './ui/viewportModeData'
 import { ManufacturingWorkspace } from './ui/ManufacturingWorkspace'
@@ -236,6 +241,7 @@ function App() {
   }
 
   const [cabinetTab, setCabinetTab] = useState<CabinetTab>('section')
+  const [setupReviewStatus, setSetupReviewStatus] = useState('')
   const [mainView, setMainView] = useState<'model' | 'plan'>('model')
   // Top-level perspective. The initial value and hash changes use the same parser as the static
   // prototype's #view links; switching views writes the hash so the URL stays shareable.
@@ -483,7 +489,7 @@ function App() {
     [scene, project, activeItemId, library],
   )
   const openSetupEditor = useCallback(
-    (editor: SetupEditor) => {
+    (editor: SetupEditor, target?: SetupTargetSelection) => {
       const tabs: Partial<Record<SetupEditor, CabinetTab>> = {
         layout: 'layout',
         construction: 'construction',
@@ -502,8 +508,18 @@ function App() {
       } else if (editor === 'readiness') {
         setPerspective('manufacture')
       }
+      if (target === undefined) {
+        setSetupReviewStatus('')
+        return
+      }
+      if (!setupTargetExists(scene, target)) {
+        setSetupReviewStatus('The target is no longer in this revision; opened the editor without selection.')
+        return
+      }
+      setSetupReviewStatus('')
+      onSelect(target)
     },
-    [setPerspective],
+    [onSelect, scene, setPerspective],
   )
 
   const liveOpeningTransient =
@@ -1255,6 +1271,7 @@ function App() {
             onTabChange={setCabinetTab}
             review={setupReview}
             onOpenSetupEditor={openSetupEditor}
+            reviewStatus={setupReviewStatus}
             preview={{
               cabinet: selectedCarcase,
               parts: cabinetParts,

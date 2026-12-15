@@ -12,7 +12,11 @@ import { CabinetProjection } from './CabinetProjection'
 import { SectionElevation } from './SectionElevation'
 import { CabinetGroupNav } from './CabinetGroupNav'
 import { CabinetSetupReviewPanel } from './CabinetSetupReviewPanel'
-import type { CabinetSetupReview, SetupEditor } from '../scene/cabinetSetupReview'
+import type {
+  CabinetSetupReview,
+  SetupEditor,
+  SetupTargetSelection,
+} from '../scene/cabinetSetupReview'
 import { ALL_CABINET_TABS } from './cabinetTabGroups'
 import type { CabinetTab } from './CabinetEditor'
 
@@ -33,12 +37,14 @@ export function CabinetEditorWorkspace({
   preview,
   review = null,
   onOpenSetupEditor,
+  reviewStatus,
 }: {
   tab: CabinetTab
   onTabChange: (t: CabinetTab) => void
   children: ReactNode
   review?: CabinetSetupReview | null
-  onOpenSetupEditor?: (editor: SetupEditor) => void
+  onOpenSetupEditor?: (editor: SetupEditor, target?: SetupTargetSelection) => void
+  reviewStatus?: string
   preview: {
     cabinet: CarcaseComponent
     parts: Part[]
@@ -102,7 +108,11 @@ export function CabinetEditorWorkspace({
         <CabinetGroupNav active={tab} onTabChange={onTabChange} />
         <div className="zim-cep-editor">
           {children}
-          <CabinetSetupReviewPanel review={review} onOpenEditor={onOpenSetupEditor} />
+          <CabinetSetupReviewPanel
+            review={review}
+            onOpenEditor={onOpenSetupEditor}
+            status={reviewStatus}
+          />
         </div>
         <aside className="zim-cep-preview" aria-label="Live cabinet preview">
           <div className="zim-cep-ptitle">
