@@ -27,8 +27,10 @@ import { roomIssues, roomSceneIssues } from '../scene/roomGeometry'
 import { PlanView } from './PlanView'
 import { RoomGeometryPanel } from './RoomGeometryPanel'
 import { RoomAssessmentPanel } from './RoomAssessmentPanel'
+import { RunSetupReviewPanel, type RunOption } from './RunSetupReviewPanel'
+import type { SetupEditor, SetupTargetSelection } from '../scene/cabinetSetupReview'
 
-type SideTab = 'overview' | 'geometry' | 'assessment' | 'services'
+type SideTab = 'overview' | 'geometry' | 'assessment' | 'services' | 'review'
 
 const SERVICE_KINDS: readonly ServiceKind[] = ['electrical', 'water', 'drain', 'gas']
 
@@ -49,6 +51,9 @@ export interface ProjectRoomWorkspaceProps {
   onOpenProjectPanel: () => void
   onUndoProject: () => void
   onRedoProject: () => void
+  runReviews?: RunOption[]
+  onOpenRunSetupEditor?: (editor: SetupEditor, target?: SetupTargetSelection) => void
+  runReviewStatus?: string
 }
 
 interface FlatRoom {
@@ -83,6 +88,9 @@ export function ProjectRoomWorkspace({
   onOpenProjectPanel,
   onUndoProject,
   onRedoProject,
+  runReviews = [],
+  onOpenRunSetupEditor,
+  runReviewStatus,
 }: ProjectRoomWorkspaceProps) {
   const [sideTab, setSideTab] = useState<SideTab>('overview')
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null)
@@ -470,6 +478,7 @@ export function ProjectRoomWorkspace({
                 ['geometry', 'Geometry'],
                 ['assessment', 'Assessment'],
                 ['services', 'Services'],
+                ['review', 'Setup review'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -692,6 +701,14 @@ export function ProjectRoomWorkspace({
                   </p>
                 </>
               )
+            )}
+
+            {sideTab === 'review' && (
+              <RunSetupReviewPanel
+                runs={runReviews}
+                onOpenEditor={onOpenRunSetupEditor}
+                status={runReviewStatus}
+              />
             )}
           </div>
         </aside>

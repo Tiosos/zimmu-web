@@ -184,7 +184,7 @@ designed in §14 of the strategic plan but not yet implemented.
 ## Testing
 
 ```bash
-pnpm test                                   # all 267 unit-test files (4700 passed, 10 skipped)
+pnpm test                                   # all 269 unit-test files (4708 passed, 10 skipped)
 pnpm vitest run src/ui/HardwareTab.test.tsx # single file
 pnpm coverage                               # lcov + console report
 ```

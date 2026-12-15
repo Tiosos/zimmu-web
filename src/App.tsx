@@ -23,6 +23,8 @@ import {
   type SetupEditor,
   type SetupTargetSelection,
 } from './scene/cabinetSetupReview'
+import { reviewRunSetup } from './scene/runSetupReview'
+import { runsOf } from './scene/runs'
 import { ViewportModesNav, ViewportModesOverlay, ViewportModesPanel } from './ui/ViewportModes'
 import { MODES } from './ui/viewportModeData'
 import { ManufacturingWorkspace } from './ui/ManufacturingWorkspace'
@@ -487,6 +489,25 @@ function App() {
   const setupReview = useMemo(
     () => reviewCabinetSetup({ scene, project, itemId: activeItemId, materialLibrary: library }),
     [scene, project, activeItemId, library],
+  )
+  const runReviews = useMemo(
+    () =>
+      runsOf(scene.components, scene.materials).map((run, index) => {
+        const labels = run.members.map(
+          (id) => scene.components.find((component) => component.id === id)?.label ?? id,
+        )
+        return {
+          id: run.members.join('|'),
+          label: `Run ${index + 1} · ${run.members.length} cabinet${run.members.length === 1 ? '' : 's'} · ${labels[0]} → ${labels[labels.length - 1]}`,
+          review: reviewRunSetup({
+            scene,
+            project,
+            memberIds: run.members,
+            materialLibrary: library,
+          }),
+        }
+      }),
+    [scene, project, library],
   )
   const openSetupEditor = useCallback(
     (editor: SetupEditor, target?: SetupTargetSelection) => {
@@ -1304,6 +1325,9 @@ function App() {
           onOpenProjectPanel={() => setProjectPanelOpen(true)}
           onUndoProject={undoProject}
           onRedoProject={redoProject}
+          runReviews={runReviews}
+          onOpenRunSetupEditor={openSetupEditor}
+          runReviewStatus={setupReviewStatus}
         />
       ) : null}
       <div
