@@ -7,6 +7,7 @@ import {
 } from './ProductionReleaseGate'
 import * as release from './productionReleaseAssessment'
 import * as handoff from '../scene/workflowHandoff'
+import * as reviewKit from '../scene/reviewKit'
 import * as download from './download'
 import { sha256Hex, type RecordRefusal } from '../scene/releases'
 import {
@@ -356,4 +357,93 @@ it('does not read the packet source digest when the gate has no recording', asyn
   expect(digest).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Released by')).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('exports a review kit for a recorded release and reports digest agreement', async () => {
+  const built = vi.spyOn(reviewKit, 'buildReviewKit').mockResolvedValue({
+    ok: true,
+    bytes: new Uint8Array([9, 8]),
+    manifest: { project: { name: 'Kitchen' }, workingSourceMatchesRelease: true } as never,
+  })
+  const downloaded = vi.spyOn(download, 'downloadBlob').mockImplementation(() => undefined)
+  const recordedRelease = {
+    id: 'rel_1',
+    revision: 1,
+    source: JSON.stringify({ projectName: 'Kitchen' }),
+  } as never
+  setup({
+    handoff: {
+      project: { id: 'project_1', areas: [] },
+      releases: [],
+      fileFormatVersion: 43,
+      appVersion: '0.0.0',
+      captureProjectFile: () => '{"version":43}',
+    },
+    outcome: { ok: true, releases: [], release: recordedRelease },
+  })
+  fireEvent.change(await screen.findByLabelText('Released by'), { target: { value: 'Sam' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Record release' }))
+  await screen.findByText('Recorded as revision 1.')
+  fireEvent.click(screen.getByRole('button', { name: 'Export review kit' }))
+  const message = await screen.findByText('Review kit exported. All packet digests agree.')
+  expect(message.getAttribute('role')).toBe('status')
+  expect(built).toHaveBeenCalledWith({
+    release: recordedRelease,
+    packet: new Uint8Array([1]),
+    project: { id: 'project_1', areas: [] },
+    projectFile: '{"version":43}',
+    fileFormatVersion: 43,
+    appVersion: '0.0.0',
+    liveSource: SOURCE_A,
+  })
+  expect(downloaded).toHaveBeenCalledWith(
+    new Uint8Array([9, 8]),
+    'Kitchen-review-kit-r1.zip',
+    'application/zip',
+  )
+})
+
+it('warns when the working project changed after the release was recorded', async () => {
+  vi.spyOn(reviewKit, 'buildReviewKit').mockResolvedValue({
+    ok: true,
+    bytes: new Uint8Array([9]),
+    manifest: { project: { name: 'Kitchen' }, workingSourceMatchesRelease: false } as never,
+  })
+  vi.spyOn(download, 'downloadBlob').mockImplementation(() => undefined)
+  setup({
+    handoff: {
+      project: { id: 'project_1', areas: [] },
+      releases: [],
+      fileFormatVersion: 43,
+      appVersion: '0.0.0',
+      captureProjectFile: () => '{}',
+    },
+  })
+  fireEvent.change(await screen.findByLabelText('Released by'), { target: { value: 'Sam' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Record release' }))
+  await screen.findByText('Recorded as revision 1.')
+  fireEvent.click(screen.getByRole('button', { name: 'Export review kit' }))
+  await screen.findByText(/kit check 7\.8 will fail/)
+})
+
+it('announces a review kit refusal as an alert', async () => {
+  vi.spyOn(reviewKit, 'buildReviewKit').mockResolvedValue({
+    ok: false,
+    reason: 'integrity-not-passed',
+  })
+  setup({
+    handoff: {
+      project: { id: 'project_1', areas: [] },
+      releases: [],
+      fileFormatVersion: 43,
+      appVersion: '0.0.0',
+      captureProjectFile: () => '{}',
+    },
+  })
+  fireEvent.change(await screen.findByLabelText('Released by'), { target: { value: 'Sam' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Record release' }))
+  await screen.findByText('Recorded as revision 1.')
+  fireEvent.click(screen.getByRole('button', { name: 'Export review kit' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('did not pass local integrity verification')
 })

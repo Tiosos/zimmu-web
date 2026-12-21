@@ -1592,6 +1592,7 @@ function App() {
                       releases,
                       fileFormatVersion: FILE_FORMAT_VERSION,
                       appVersion: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
+                      captureProjectFile: () => recoverySnapshot().text,
                       onAttachHandoff: attachHandoff,
                     },
                     releases,
