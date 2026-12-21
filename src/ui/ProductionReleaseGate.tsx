@@ -23,12 +23,18 @@ import {
 } from '../scene/workflowHandoff'
 import { MAX_PACKET_BYTES, inspectProductionPacket } from './verifyProductionPacket'
 import { downloadBlob } from './download'
+import {
+  buildReviewKit,
+  reviewKitFilename,
+  type ReviewKitRefusal,
+} from '../scene/reviewKit'
 
 export interface ReleaseHandoffConfig {
   project: ProjectStructure
   releases: readonly ReleaseEntry[]
   fileFormatVersion: number
   appVersion: string
+  captureProjectFile?: () => string
   onAttachHandoff?: (input: {
     releaseId: string
     contractId: string
@@ -60,6 +66,14 @@ const HANDOFF_REFUSAL_TEXT: Record<HandoffRefusal, string> = {
   'invalid-item': 'An item references an ID missing from the frozen snapshot.',
   'invalid-cutlist': 'A cutlist number must be exactly six digits.',
   'invalid-revision': 'The release revision chain is inconsistent.',
+}
+
+const KIT_REFUSAL_TEXT: Record<ReviewKitRefusal, string> = {
+  ...HANDOFF_REFUSAL_TEXT,
+  'integrity-not-passed':
+    'The selected packet did not pass local integrity verification. Regenerate it before building a review kit.',
+  'invalid-project-file':
+    'The current project file does not contain this recorded release. Save the project after recording the release, then try again.',
 }
 
 type Recordable = 'match' | 'mismatch' | 'no-digest' | null
@@ -105,6 +119,8 @@ export function ProductionReleaseGate({
   const [handoffFile, setHandoffFile] = useState<File | null>(null)
   const [handoffBusy, setHandoffBusy] = useState(false)
   const [handoffMessage, setHandoffMessage] = useState('')
+  const [kitBusy, setKitBusy] = useState(false)
+  const [kitMessage, setKitMessage] = useState('')
   useEffect(() => {
     alive.current = true
     return () => {
@@ -122,6 +138,7 @@ export function ProductionReleaseGate({
     setHandoffRelease(null)
     setHandoffFile(null)
     setHandoffMessage('')
+    setKitMessage('')
   }
   const assess = async () => {
     reset()
@@ -275,6 +292,50 @@ export function ProductionReleaseGate({
       )
     } finally {
       if (alive.current) setHandoffBusy(false)
+    }
+  }
+  const exportReviewKit = async () => {
+    const config = recording?.handoff
+    if (!recording || !config?.captureProjectFile || !handoffRelease) return
+    if (!recorded && !handoffFile) {
+      setKitMessage('Choose the original handoff JSON to reuse its frozen project snapshot.')
+      return
+    }
+    setKitBusy(true)
+    setKitMessage('')
+    try {
+      let project = config.project
+      if (handoffFile) {
+        const previous = await validateHandoffContract(JSON.parse(await handoffFile.text()))
+        project = JSON.parse(previous.projectSnapshot.json) as ProjectStructure
+      }
+      const result = await buildReviewKit({
+        release: handoffRelease,
+        packet,
+        project,
+        projectFile: config.captureProjectFile(),
+        fileFormatVersion: config.fileFormatVersion,
+        appVersion: config.appVersion,
+        liveSource: recording.captureSource(),
+      })
+      if (!result.ok) {
+        setKitMessage(KIT_REFUSAL_TEXT[result.reason])
+        return
+      }
+      downloadBlob(
+        result.bytes as BlobPart,
+        reviewKitFilename(result.manifest.project.name, handoffRelease.revision),
+        'application/zip',
+      )
+      setKitMessage(
+        result.manifest.workingSourceMatchesRelease === false
+          ? 'Review kit exported. The working project has changed since this release was recorded — kit check 7.8 will fail.'
+          : 'Review kit exported. All packet digests agree.',
+      )
+    } catch (error) {
+      setKitMessage(error instanceof Error ? error.message : 'Review kit could not be built.')
+    } finally {
+      if (alive.current) setKitBusy(false)
     }
   }
   const handoffReleases = (recording?.handoff?.releases ?? []).filter(isReadable)
@@ -471,6 +532,7 @@ export function ProductionReleaseGate({
                 const id = event.target.value
                 setHandoffRelease(handoffReleases.find((release) => release.id === id) ?? null)
                 setHandoffMessage('')
+                setKitMessage('')
               }}
             >
               <option value="">Choose a recorded release</option>
@@ -490,6 +552,7 @@ export function ProductionReleaseGate({
               onChange={(event) => {
                 setHandoffFile(event.target.files?.[0] ?? null)
                 setHandoffMessage('')
+                setKitMessage('')
               }}
             />
           </label>
@@ -503,6 +566,26 @@ export function ProductionReleaseGate({
             <p role={handoffMessage.startsWith('Handoff contract exported') ? 'status' : 'alert'}>
               {handoffMessage}
             </p>
+          )}
+          {recording?.handoff.captureProjectFile && (
+            <div className="my-3 border-t pt-3">
+              <h5 className="font-semibold">Shop-floor review kit</h5>
+              <p>
+                Export one ZIP for the shop-floor review: the project file, packet, release record,
+                handoff contract, verification report and a manifest with every SHA-256 value.
+              </p>
+              <Button
+                disabled={kitBusy || handoffRelease === null || (!recorded && !handoffFile)}
+                onClick={() => void exportReviewKit()}
+              >
+                Export review kit
+              </Button>
+              {kitMessage && (
+                <p role={kitMessage.startsWith('Review kit exported') ? 'status' : 'alert'}>
+                  {kitMessage}
+                </p>
+              )}
+            </div>
           )}
         </div>
       )}

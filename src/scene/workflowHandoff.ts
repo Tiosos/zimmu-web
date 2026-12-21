@@ -95,6 +95,8 @@ export interface BuildHandoffInput {
   fileFormatVersion: number
   appVersion: string
   generatedAt?: Date
+  // Callers that already inspected the packet pass the result so its PDFs are parsed once.
+  inspected?: Awaited<ReturnType<typeof inspectProductionPacket>>
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -148,7 +150,7 @@ export async function buildHandoffContract(input: BuildHandoffInput): Promise<Bu
   const packetHash = await sha256Bytes(packet)
   if (packetHash !== release.packetSha256.toLowerCase()) return refuse('packet-hash-mismatch')
 
-  const inspected = await inspectProductionPacket(packet)
+  const inspected = input.inspected ?? (await inspectProductionPacket(packet))
   if (inspected.integrity.status !== 'passed' || !inspected.files?.['manifest.json'])
     return refuse('invalid-manifest')
   let manifest: Record<string, unknown>

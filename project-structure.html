@@ -586,6 +586,7 @@
 ├── lib/
 │   ├── a11y.test.tsx
 │   ├── a11y.ts
+│   ├── chunkLoadError.ts
 │   ├── lazyNamed.ts
 │   └── utils.ts
 ├── main.tsx
@@ -799,17 +800,23 @@
 │   ├── regenerateFaceFrames.ts
 │   ├── releases.test.ts
 │   ├── releases.ts
+│   ├── releaseSnapshot.test.ts
+│   ├── releaseSnapshot.ts
 │   ├── resolveJointKind.ts
 │   ├── resolvePlacement.test.ts
 │   ├── resolvePlacement.ts
 │   ├── resolveThickness.test.ts
 │   ├── resolveThickness.ts
+│   ├── reviewKit.test.ts
+│   ├── reviewKit.ts
 │   ├── roomAssessment.test.ts
 │   ├── roomAssessment.ts
 │   ├── roomGeometry.test.ts
 │   ├── roomGeometry.ts
 │   ├── roomInstallation.test.ts
 │   ├── roomInstallation.ts
+│   ├── roomTolerances.test.ts
+│   ├── roundStockGeometry.ts
 │   ├── ruleFlow.test.ts
 │   ├── ruleFlow.ts
 │   ├── runFit.test.ts
@@ -879,6 +886,9 @@
 │   ├── useSnap.ts
 │   ├── utils.test.ts
 │   ├── utils.ts
+│   ├── workflowHandoff.test.ts
+│   ├── workflowHandoff.ts
+│   ├── workflowReceipt.ts
 │   ├── worktopMachining.test.ts
 │   ├── worktopMachining.ts
 │   └── worktopMachiningRecipe.ts
@@ -919,11 +929,14 @@
 │   ├── CabinetCornerEditor.tsx
 │   ├── CabinetEditor.test.tsx
 │   ├── CabinetEditor.tsx
+│   ├── CabinetEditorWorkspace.test.tsx
+│   ├── CabinetEditorWorkspace.tsx
 │   ├── CabinetFinishingEditor.test.tsx
 │   ├── CabinetFinishingEditor.tsx
 │   ├── CabinetFinishingWorkspace.tsx
 │   ├── CabinetFrontsEditor.test.tsx
 │   ├── CabinetFrontsEditor.tsx
+│   ├── CabinetGroupNav.tsx
 │   ├── CabinetHardwareWorkspace.tsx
 │   ├── CabinetInteriorsEditor.test.tsx
 │   ├── CabinetInteriorsEditor.tsx
@@ -950,6 +963,7 @@
 │   ├── CabinetRunWorktopEditor.tsx
 │   ├── CabinetServiceEditor.test.tsx
 │   ├── CabinetServiceEditor.tsx
+│   ├── cabinetTabGroups.ts
 │   ├── canonicalJson.test.ts
 │   ├── canonicalJson.ts
 │   ├── captureProductionSource.ts
@@ -979,6 +993,10 @@
 │   ├── DrawingViewer.tsx
 │   ├── EditPanel.test.tsx
 │   ├── EditPanel.tsx
+│   ├── ErrorBoundary.test.tsx
+│   ├── ErrorBoundary.tsx
+│   ├── ErrorFallbacks.test.tsx
+│   ├── ErrorFallbacks.tsx
 │   ├── FileMenu.test.tsx
 │   ├── FileMenu.tsx
 │   ├── grainMatchPacket.test.ts
@@ -1001,6 +1019,10 @@
 │   ├── manufacturingParity.test.ts
 │   ├── ManufacturingReadiness.test.tsx
 │   ├── ManufacturingReadiness.tsx
+│   ├── manufacturingWorkflowData.ts
+│   ├── ManufacturingWorkspace.test.tsx
+│   ├── ManufacturingWorkspace.tsx
+│   ├── ModelingToolbar.tsx
 │   ├── NumberField.tsx
 │   ├── OpeningMotionViews.tsx
 │   ├── OpeningMotionWorkspace.test.tsx
@@ -1011,6 +1033,8 @@
 │   ├── packetPartInventory.ts
 │   ├── packetRevisionReview.test.ts
 │   ├── packetRevisionReview.ts
+│   ├── PerspectiveSwitcher.test.tsx
+│   ├── PerspectiveSwitcher.tsx
 │   ├── PlacementPanel.test.tsx
 │   ├── PlacementPanel.tsx
 │   ├── PlanView.test.tsx
@@ -1031,6 +1055,8 @@
 │   ├── ProductionReviewSection.tsx
 │   ├── ProjectPanel.test.tsx
 │   ├── ProjectPanel.tsx
+│   ├── ProjectRoomWorkspace.test.tsx
+│   ├── ProjectRoomWorkspace.tsx
 │   ├── reconciliationLibrary.test.ts
 │   ├── reconciliationLocation.test.ts
 │   ├── ReconciliationSection.test.tsx
@@ -1090,14 +1116,21 @@
 │   ├── StockWorkspace.tsx
 │   ├── SuggestionsPanel.test.tsx
 │   ├── SuggestionsPanel.tsx
+│   ├── ThemeToggle.test.tsx
+│   ├── ThemeToggle.tsx
 │   ├── useDebouncedCallback.hook.test.ts
 │   ├── useDebouncedCallback.test.tsx
 │   ├── useDebouncedCallback.ts
 │   ├── useJointSuggestions.ts
 │   ├── useLocalChangeReview.ts
+│   ├── useProductionReview.ts
 │   ├── useSourceReviewView.ts
 │   ├── verifyProductionPacket.test.ts
 │   ├── verifyProductionPacket.ts
+│   ├── viewportModeData.ts
+│   ├── ViewportModes.test.tsx
+│   ├── ViewportModes.tsx
+│   ├── WorkbenchStatusBar.tsx
 │   ├── WorktopMachiningEditor.test.tsx
 │   └── WorktopMachiningEditor.tsx
 └── vite-env.d.ts<!-- /AUTOGEN:src-tree --></code></pre>
@@ -1751,7 +1784,7 @@ vi.stubGlobal('Worker', vi.fn(function MockWorker() {}))
 import { useScene } from './useScene'</code></pre>
 
       <h3>Current test suite</h3>
-      <p style="color:var(--muted);font-size:13px"><!-- AUTOGEN:test-file-count -->246<!-- /AUTOGEN:test-file-count --> co-located <code>*.test.ts</code> / <code>*.test.tsx</code> files under <code>src/</code>; live-OCCT specs skipped in Node. Measured 2026-10-23: 248 Vitest files running 4449 tests, and 46 Playwright specs in <code>e2e/</code> running 112 tests. CI is the authority on the current pass/skip counts.</p>
+      <p style="color:var(--muted);font-size:13px"><!-- AUTOGEN:test-file-count -->258<!-- /AUTOGEN:test-file-count --> co-located <code>*.test.ts</code> / <code>*.test.tsx</code> files under <code>src/</code>; live-OCCT specs skipped in Node. Measured 2026-10-23: 248 Vitest files running 4449 tests, and 46 Playwright specs in <code>e2e/</code> running 112 tests. CI is the authority on the current pass/skip counts.</p>
     </section>
 
     <!-- HOOKS -->
@@ -2025,7 +2058,14 @@ import { useScene } from './useScene'</code></pre>
     │   ├── 2026-11-02-drilling-intersections-notes.md
     │   ├── 2026-11-11-cut-interference-notes.md
     │   ├── 2026-11-12-cut-review-followups-notes.md
-    │   └── 2026-11-14-minimum-remaining-material-notes.md
+    │   ├── 2026-11-14-minimum-remaining-material-notes.md
+    │   ├── 2026-11-30-round-stock-web-notes.md
+    │   ├── 2026-12-04-platform-benchmark-notes.md
+    │   ├── 2026-12-04-viewport-profile-notes.md
+    │   ├── 2026-12-10-shop-floor-packet-review.md
+    │   ├── 2026-12-10-stage-6-exit-review.md
+    │   ├── 2026-12-11-shop-floor-review-kit.md
+    │   └── 2026-12-21-review-kit-export-notes.md
     ├── plans/
     │   ├── 2026-05-29-save-load.md
     │   ├── 2026-05-29-scene-model.md
@@ -2250,9 +2290,16 @@ import { useScene } from './useScene'</code></pre>
         ├── 2026-10-22-stock-optimisation-design.md
         ├── 2026-10-23-sloped-top-design.md
         ├── 2026-11-01-drilling-intersections-design.md
+        ├── 2026-11-08-failure-containment-design.md
         ├── 2026-11-11-cut-interference-design.md
         ├── 2026-11-12-cut-review-followups-design.md
-        └── 2026-11-14-minimum-remaining-material-design.md<!-- /AUTOGEN:docs-tree --></code></pre>
+        ├── 2026-11-14-minimum-remaining-material-design.md
+        ├── 2026-12-04-zimmu-contract-hardening-design.md
+        ├── 2026-12-07-release-withdrawal-design.md
+        ├── 2026-12-07-workflow-handoff-contract-design.md
+        ├── 2026-12-07-workflow-receipt-supersession-design.md
+        ├── 2026-12-09-open-release-snapshot-design.md
+        └── 2026-12-21-review-kit-export-design.md<!-- /AUTOGEN:docs-tree --></code></pre>
     </section>
 
     <!-- FILE FORMAT -->

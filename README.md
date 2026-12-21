@@ -60,6 +60,7 @@ geometry and machine compatibility remain unassessed.
 
 ### Exports
 - **Working design release status** — the toolbar status compares current production inputs against the latest verified recorded revision, detects unreleased changes, and updates after undo. Compare any verified recorded release with the working design to inspect part/hardware changes and select affected parts. Add reviewer notes and check-offs, then download printable HTML or JSON change reports with source hashes, before/after values and review progress. Drafts autosave in this browser for ten recent exact comparisons and restore when reopened. Resume a saved version-2 JSON review after checking its release, source hashes and comparison coverage. Unreadable or corrupted baselines remain unavailable. See [comparison scope](docs/production-packet-revision-review.md#working-design-release-status).
+- **Shop-floor review kit** — for a recorded release and its verified packet, export one ZIP in the review-kit layout: project `.zimmu`, packet ZIP, release record, handoff contract and integrity report, plus a manifest with every file's SHA-256 and the five packet digest sources. Refuses packets that fail integrity verification and project files that do not contain the release, and flags when the working project changed after the release was recorded. See [review kit preparation](docs/superpowers/notes/2026-12-11-shop-floor-review-kit.md).
 - **Production review summary** — readiness, PDF and production packets group issues requiring correction, advisory findings and unassessed checks, retaining source references and output locations. Exports remain available. See [review classifications and limits](docs/production-review.md).
 - **Local revision review** — acknowledge detected changes, other changed outputs and comparison limitations, add notes, download a printable summary, and save or resume a review bound to both packet hashes. See [review record workflow](docs/production-packet-revision-review.md).
 - **Packet revision comparison** — compare two verified ZIPs for added, removed and changed parts/operations, retaining provenance and both drawing locations. Separate manufacturing edits from metadata and mark older packet coverage partial. See [comparison contract](docs/production-packet-comparison.md).
@@ -184,7 +185,7 @@ designed in §14 of the strategic plan but not yet implemented.
 ## Testing
 
 ```bash
-pnpm test                                   # all 265 unit-test files (4689 passed, 10 skipped)
+pnpm test                                   # all 266 unit-test files (4699 passed, 10 skipped)
 pnpm vitest run src/ui/HardwareTab.test.tsx # single file
 pnpm coverage                               # lcov + console report
 ```
