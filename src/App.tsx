@@ -17,6 +17,14 @@ import { ModelingToolbar } from './ui/ModelingToolbar'
 import { WorkbenchStatusBar } from './ui/WorkbenchStatusBar'
 import { ProjectRoomWorkspace } from './ui/ProjectRoomWorkspace'
 import { CabinetEditorWorkspace } from './ui/CabinetEditorWorkspace'
+import {
+  reviewCabinetSetup,
+  setupTargetExists,
+  type SetupEditor,
+  type SetupTargetSelection,
+} from './scene/cabinetSetupReview'
+import { reviewRunSetup } from './scene/runSetupReview'
+import { runsOf } from './scene/runs'
 import { ViewportModesNav, ViewportModesOverlay, ViewportModesPanel } from './ui/ViewportModes'
 import { MODES } from './ui/viewportModeData'
 import { ManufacturingWorkspace } from './ui/ManufacturingWorkspace'
@@ -235,6 +243,7 @@ function App() {
   }
 
   const [cabinetTab, setCabinetTab] = useState<CabinetTab>('section')
+  const [setupReviewStatus, setSetupReviewStatus] = useState('')
   const [mainView, setMainView] = useState<'model' | 'plan'>('model')
   // Top-level perspective. The initial value and hash changes use the same parser as the static
   // prototype's #view links; switching views writes the hash so the URL stays shareable.
@@ -476,6 +485,63 @@ function App() {
       replaceHardwareLibrary(hardware)
     },
   })
+
+  const setupReview = useMemo(
+    () => reviewCabinetSetup({ scene, project, itemId: activeItemId, materialLibrary: library }),
+    [scene, project, activeItemId, library],
+  )
+  const runReviews = useMemo(
+    () =>
+      runsOf(scene.components, scene.materials).map((run, index) => {
+        const labels = run.members.map(
+          (id) => scene.components.find((component) => component.id === id)?.label ?? id,
+        )
+        return {
+          id: run.members.join('|'),
+          label: `Run ${index + 1} · ${run.members.length} cabinet${run.members.length === 1 ? '' : 's'} · ${labels[0]} → ${labels[labels.length - 1]}`,
+          review: reviewRunSetup({
+            scene,
+            project,
+            memberIds: run.members,
+            materialLibrary: library,
+          }),
+        }
+      }),
+    [scene, project, library],
+  )
+  const openSetupEditor = useCallback(
+    (editor: SetupEditor, target?: SetupTargetSelection) => {
+      const tabs: Partial<Record<SetupEditor, CabinetTab>> = {
+        layout: 'layout',
+        construction: 'construction',
+        fronts: 'fronts',
+        interiors: 'interiors',
+        materials: 'materials',
+        hardware: 'hardware',
+        appliances: 'appliances',
+        services: 'services',
+        worktops: 'layout',
+      }
+      const tab = tabs[editor]
+      if (tab !== undefined) {
+        setCabinetTab(tab)
+        setPerspective('cabinet')
+      } else if (editor === 'readiness') {
+        setPerspective('manufacture')
+      }
+      if (target === undefined) {
+        setSetupReviewStatus('')
+        return
+      }
+      if (!setupTargetExists(scene, target)) {
+        setSetupReviewStatus('The target is no longer in this revision; opened the editor without selection.')
+        return
+      }
+      setSetupReviewStatus('')
+      onSelect(target)
+    },
+    [onSelect, scene, setPerspective],
+  )
 
   const liveOpeningTransient =
     openingMotionOpen && openingTransient?.signature === openingSignature(scene, project)
@@ -1224,6 +1290,9 @@ function App() {
           <CabinetEditorWorkspace
             tab={cabinetTab}
             onTabChange={setCabinetTab}
+            review={setupReview}
+            onOpenSetupEditor={openSetupEditor}
+            reviewStatus={setupReviewStatus}
             preview={{
               cabinet: selectedCarcase,
               parts: cabinetParts,
@@ -1256,6 +1325,9 @@ function App() {
           onOpenProjectPanel={() => setProjectPanelOpen(true)}
           onUndoProject={undoProject}
           onRedoProject={redoProject}
+          runReviews={runReviews}
+          onOpenRunSetupEditor={openSetupEditor}
+          runReviewStatus={setupReviewStatus}
         />
       ) : null}
       <div

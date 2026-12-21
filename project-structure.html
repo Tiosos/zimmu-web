@@ -636,6 +636,8 @@
 │   ├── cabinetLayoutLibrary.ts
 │   ├── cabinetMaterials.test.ts
 │   ├── cabinetMaterials.ts
+│   ├── cabinetSetupReview.test.ts
+│   ├── cabinetSetupReview.ts
 │   ├── carcaseBounds.test.ts
 │   ├── carcaseBounds.ts
 │   ├── carcaseContacts.ts
@@ -824,6 +826,8 @@
 │   ├── runPanels.test.ts
 │   ├── runs.test.ts
 │   ├── runs.ts
+│   ├── runSetupReview.test.ts
+│   ├── runSetupReview.ts
 │   ├── runWorktopRecipe.ts
 │   ├── runWorktops.test.ts
 │   ├── runWorktops.ts
@@ -963,6 +967,8 @@
 │   ├── CabinetRunWorktopEditor.tsx
 │   ├── CabinetServiceEditor.test.tsx
 │   ├── CabinetServiceEditor.tsx
+│   ├── CabinetSetupReviewPanel.test.tsx
+│   ├── CabinetSetupReviewPanel.tsx
 │   ├── cabinetTabGroups.ts
 │   ├── canonicalJson.test.ts
 │   ├── canonicalJson.ts
@@ -1088,6 +1094,8 @@
 │   ├── ruleLabels.ts
 │   ├── RunFitEditor.test.tsx
 │   ├── RunFitEditor.tsx
+│   ├── RunSetupReviewPanel.test.tsx
+│   ├── RunSetupReviewPanel.tsx
 │   ├── SceneSuggestionsPanel.test.tsx
 │   ├── SceneSuggestionsPanel.tsx
 │   ├── SceneTree.test.tsx
@@ -1784,7 +1792,7 @@ vi.stubGlobal('Worker', vi.fn(function MockWorker() {}))
 import { useScene } from './useScene'</code></pre>
 
       <h3>Current test suite</h3>
-      <p style="color:var(--muted);font-size:13px"><!-- AUTOGEN:test-file-count -->258<!-- /AUTOGEN:test-file-count --> co-located <code>*.test.ts</code> / <code>*.test.tsx</code> files under <code>src/</code>; live-OCCT specs skipped in Node. Measured 2026-10-23: 248 Vitest files running 4449 tests, and 46 Playwright specs in <code>e2e/</code> running 112 tests. CI is the authority on the current pass/skip counts.</p>
+      <p style="color:var(--muted);font-size:13px"><!-- AUTOGEN:test-file-count -->262<!-- /AUTOGEN:test-file-count --> co-located <code>*.test.ts</code> / <code>*.test.tsx</code> files under <code>src/</code>; live-OCCT specs skipped in Node. Measured 2026-10-23: 248 Vitest files running 4449 tests, and 46 Playwright specs in <code>e2e/</code> running 112 tests. CI is the authority on the current pass/skip counts.</p>
     </section>
 
     <!-- HOOKS -->
@@ -2299,6 +2307,9 @@ import { useScene } from './useScene'</code></pre>
         ├── 2026-12-07-workflow-handoff-contract-design.md
         ├── 2026-12-07-workflow-receipt-supersession-design.md
         ├── 2026-12-09-open-release-snapshot-design.md
+        ├── 2026-12-15-cabinet-setup-review-design.md
+        ├── 2026-12-15-run-level-setup-review-design.md
+        ├── 2026-12-15-setup-review-targeted-navigation-design.md
         └── 2026-12-21-review-kit-export-design.md<!-- /AUTOGEN:docs-tree --></code></pre>
     </section>
 
